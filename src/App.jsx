@@ -1,934 +1,2223 @@
-// npm install lucide-react recharts
+// npm install lucide-react recharts firebase
+import React, { useState, useEffect, useRef, useCallback } from "react";
+import {
+  Check,
+  X,
+  Home,
+  ChevronRight,
+  RefreshCw,
+  BarChart2,
+  BookOpen,
+  User,
+  ArrowRight,
+  HelpCircle,
+} from "lucide-react";
+import {
+  RadarChart,
+  PolarGrid,
+  PolarAngleAxis,
+  PolarRadiusAxis,
+  Radar,
+  ResponsiveContainer,
+} from "recharts";
+import { initializeApp } from "firebase/app";
+import { getAuth, signInAnonymously } from "firebase/auth";
+import { getFirestore, doc, setDoc, onSnapshot } from "firebase/firestore";
 
-import React, { useState, useEffect, useMemo } from 'react';
-import { 
-  Check, 
-  X, 
-  Home, 
-  RotateCcw, 
-  BookOpen, 
-  Trophy, 
-  AlertCircle, 
-  ChevronRight, 
-  Lightbulb, 
-  Settings,
-  ArrowRight
-} from 'lucide-react';
-import { PieChart, Pie, Cell, ResponsiveContainer, Legend, Tooltip } from 'recharts';
+// ===================================================================
+// Firebase設定（APIキー等は環境変数から読み込み。直書きは厳禁）
+// ===================================================================
+const firebaseConfig = {
+  apiKey: import.meta.env.VITE_FIREBASE_API_KEY,
+  authDomain: import.meta.env.VITE_FIREBASE_AUTH_DOMAIN,
+  projectId: import.meta.env.VITE_FIREBASE_PROJECT_ID,
+  storageBucket: import.meta.env.VITE_FIREBASE_STORAGE_BUCKET,
+  messagingSenderId: import.meta.env.VITE_FIREBASE_MESSAGING_SENDER_ID,
+  appId: import.meta.env.VITE_FIREBASE_APP_ID,
+};
 
-// ============================================================================
-// データ定義 (問題集の内容)
-// ============================================================================
+// データ分離用のアプリ識別子（他問題集と混ざらないように。後から一括書き換え可）
+const APP_ID = "QuizApp_StoreLocationDesign_3_7";
 
-const QUIZ_DATA = [
+// Firebase初期化（多重初期化やエラーでクラッシュしないよう防衛的に）
+let app = null;
+let auth = null;
+let db = null;
+try {
+  app = initializeApp(firebaseConfig);
+  auth = getAuth(app);
+  db = getFirestore(app);
+} catch (e) {
+  console.error("[Firebase] 初期化に失敗しました:", e);
+}
+
+const EXAM_NO = "3-7"; // スマート問題集の番号
+const TITLE = "スマート問題集 3-7 店舗立地と店舗設計";
+const SOURCE = "スマート問題集 3-7"; // 出典バッジ
+const CHOICE_LABELS = ["ア", "イ", "ウ", "エ", "オ"];
+
+// 2大カテゴリ（レーダーチャート用）
+const CAT_LOC = "店舗立地";
+const CAT_DESIGN = "店舗設計";
+
+// ===================================================================
+// 図表（外部画像URLは一切使わず、テーブル / インラインSVGで100%内製化）
+// ===================================================================
+
+// 共通：図表カードラッパ（横スクロール対応）
+const FigCard = ({ children }) => (
+  <div className="my-4 overflow-x-auto rounded-xl border border-slate-700 bg-slate-950/60 p-3">
+    <div className="flex min-w-fit justify-center">{children}</div>
+  </div>
+);
+
+// 共通：表（ヘッダ＋行。1列目を見出し列として強調、複数行セル対応）
+const SimpleTable = ({ head, rows }) => (
+  <FigCard>
+    <table className="border-collapse text-xs leading-relaxed text-slate-200 md:text-sm">
+      <thead>
+        <tr>
+          {head.map((h, i) => (
+            <th
+              key={i}
+              className="border border-slate-600 bg-slate-800 px-3 py-2 text-center align-top font-semibold text-slate-100"
+            >
+              {h}
+            </th>
+          ))}
+        </tr>
+      </thead>
+      <tbody>
+        {rows.map((r, ri) => (
+          <tr key={ri}>
+            {r.map((c, ci) => (
+              <td
+                key={ci}
+                className={`border border-slate-600 px-3 py-2 align-top ${
+                  ci === 0
+                    ? "whitespace-nowrap bg-slate-800/70 text-center font-semibold text-sky-200"
+                    : "max-w-[230px] whitespace-pre-wrap text-left"
+                }`}
+              >
+                {c}
+              </td>
+            ))}
+          </tr>
+        ))}
+      </tbody>
+    </table>
+  </FigCard>
+);
+
+// ---- 問題2/問題2解説：ライリーの法則 与条件図（解答情報なし） ----
+const ReillyMap = () => (
+  <FigCard>
+    <svg viewBox="0 0 760 200" className="h-auto w-[680px] max-w-full">
+      {/* 連絡線 */}
+      <line x1="160" y1="55" x2="290" y2="55" stroke="#475569" strokeWidth="4" />
+      <line x1="470" y1="55" x2="600" y2="55" stroke="#475569" strokeWidth="4" />
+      {/* A市 */}
+      <rect x="20" y="25" width="140" height="60" rx="8" fill="#0f172a" stroke="#818cf8" strokeWidth="2" />
+      <text x="90" y="50" textAnchor="middle" fill="#e2e8f0" fontSize="17" fontWeight="bold">A市</text>
+      <text x="90" y="72" textAnchor="middle" fill="#cbd5e1" fontSize="13">人口 30万人</text>
+      {/* Z町 */}
+      <ellipse cx="380" cy="55" rx="90" ry="34" fill="#0f172a" stroke="#38bdf8" strokeWidth="2" />
+      <text x="380" y="61" textAnchor="middle" fill="#e2e8f0" fontSize="17" fontWeight="bold">Z町</text>
+      {/* B市 */}
+      <rect x="600" y="25" width="140" height="60" rx="8" fill="#0f172a" stroke="#818cf8" strokeWidth="2" />
+      <text x="670" y="50" textAnchor="middle" fill="#e2e8f0" fontSize="17" fontWeight="bold">B市</text>
+      <text x="670" y="72" textAnchor="middle" fill="#cbd5e1" fontSize="13">人口 60万人</text>
+      {/* 距離ブレース A-Z (4km) */}
+      <path d="M160 110 q0 12 12 12 h53 q12 0 12 12 q0 -12 12 -12 h53 q12 0 12 -12" fill="none" stroke="#94a3b8" strokeWidth="2" />
+      <text x="225" y="160" textAnchor="middle" fill="#f8fafc" fontSize="15" fontWeight="bold">4 km</text>
+      {/* 距離ブレース Z-B (8km) */}
+      <path d="M470 110 q0 12 12 12 h53 q12 0 12 12 q0 -12 12 -12 h53 q12 0 12 -12" fill="none" stroke="#94a3b8" strokeWidth="2" />
+      <text x="535" y="160" textAnchor="middle" fill="#f8fafc" fontSize="15" fontWeight="bold">8 km</text>
+    </svg>
+  </FigCard>
+);
+
+// ---- 問題5解説：店舗機能（image2 再現） ----
+const StoreFunctionTable = () => (
+  <SimpleTable
+    head={["店舗機能", "概要", "具体例"]}
+    rows={[
+      ["訴求機能", "店舗の存在を知ってもらい、顧客の注意を引くための機能", "看板や店構え、ショーウィンドウなど"],
+      ["誘導機能", "店内や店内の奥まで顧客を誘導する機能", "店頭の演出や、出入り口の案内表示、歩きやすい通路など"],
+      ["演出機能", "商品の魅力を演出し、顧客の購買欲求を高める機能", "展示陳列や色彩・照明、BGMなど"],
+      ["選択機能", "顧客に商品を選ばせる機能", "手に取りやすく、選びやすい商品陳列など"],
+      ["購入促進機能", "顧客に最終的に購買行動を取ってもらうための機能", "POPなどで品質や価格を明確にしたり、接客による購入促進など"],
+      ["情報発信機能", "顧客に店舗や商品などの情報を発信する機能", "案内板や館内放送、チラシなど"],
+    ]}
+  />
+);
+
+// ---- 問題6解説：販売形態（image3 再現） ----
+const SalesFormatTable = () => (
+  <SimpleTable
+    head={["販売形態", "概要", "メリット", "デメリット"]}
+    rows={[
+      [
+        "対面販売",
+        "【形態】\n販売員が陳列ケースをはさんで顧客に対応する形態\n【対象商品】\n化粧品や高級ブランド品など細かい説明が必要な商品（専門品が多い）",
+        "【顧客側】\n商品の細かい説明を直接聞ける\n【店舗側】\n商品の管理がしやすく、破損や汚れなどの商品ロスが少ない",
+        "【顧客側】\n自由に商品を手に取ることができない\n【店舗側】\n販売員のコストがかかり、販売員のための店舗スペースが余分に必要になる",
+      ],
+      [
+        "側面販売",
+        "【形態】\n販売員が顧客と同じ側に並んで立ち、説明しながら販売する形態\n【対象商品】\n衣料品や家電など、適時説明が必要な商品（買回品が多い）",
+        "【顧客側】\n自由に手にとって商品を選べる\n【店舗側】\n対面販売よりも少ない販売員数と、販売スペースで対応が可能",
+        "【顧客側】\n混雑時にはすぐに商品説明を聞けない場合がある\n【店舗側】\n混雑時に対応が不十分になり機会損失が発生する可能性があるので、高級品には不向き",
+      ],
+      [
+        "セルフサービス",
+        "【形態】\n顧客が自分自身で商品を選んで、レジなどで精算する形態\n【対象商品】\nスーパーマーケットやコンビニエンスストアなどで扱う説明が不要な商品（最寄品が多い）",
+        "【顧客側】\n自由に商品を選んだり、自分のペースで買い物が可能\n【店舗側】\n販売員の数が少なくて済み、作業手順が整備されていればパートやアルバイトで売場運営が可能。そのため、運営コストが安く、販売効率が高い",
+        "【顧客側】\n商品の説明を聞きにくい\n【店舗側】\n管理が行き届かなかったり、万引きなどによる商品ロスが発生する可能性が高い",
+      ],
+    ]}
+  />
+);
+
+// ---- 問題7解説：店舗の外装（image4 ファサード 再現） ----
+const FacadeFig = () => (
+  <FigCard>
+    <svg viewBox="0 0 620 400" className="h-auto w-[600px] max-w-full">
+      <rect x="2" y="2" width="616" height="396" rx="12" fill="#0f172a" stroke="#334155" strokeWidth="2" />
+      <text x="310" y="36" textAnchor="middle" fill="#f1f5f9" fontSize="22" fontWeight="bold">◆ ファサード</text>
+
+      {/* 地面 */}
+      <polygon points="150,360 470,360 540,392 80,392" fill="#1e293b" />
+      {/* パラペット（ブロック壁＋SHOP看板） */}
+      <rect x="170" y="80" width="280" height="78" fill="#c1714a" stroke="#9a5733" />
+      <rect x="245" y="92" width="130" height="52" rx="3" fill="#cbd5e1" />
+      <rect x="252" y="98" width="116" height="40" rx="2" fill="#1f6b46" />
+      <text x="310" y="125" textAnchor="middle" fill="#ffffff" fontSize="24" fontWeight="bold" letterSpacing="4">SHOP</text>
+      {/* 庇（オーニング） */}
+      <path d="M168 158 H452 L470 186 H150 Z" fill="#9fd9cf" stroke="#7bc3b7" />
+      {/* 店頭（ショーウィンドウ＋ガラス扉） */}
+      <rect x="170" y="186" width="280" height="174" fill="#e7e0c8" stroke="#9a5733" />
+      <rect x="186" y="208" width="118" height="120" fill="#bcd6ea" stroke="#7c5a3a" strokeWidth="3" />
+      {/* ウィンドウ内の色サンプル */}
+      <rect x="196" y="220" width="18" height="34" fill="#b39ddb" />
+      <rect x="218" y="220" width="18" height="34" fill="#90caf9" />
+      <rect x="240" y="220" width="18" height="34" fill="#f48fb1" />
+      <rect x="262" y="220" width="18" height="34" fill="#dce775" />
+      <rect x="284" y="220" width="12" height="34" fill="#ffb74d" />
+      <rect x="196" y="262" width="100" height="14" fill="#26a69a" />
+      {/* ガラス扉 */}
+      <rect x="320" y="208" width="118" height="146" fill="#bcd6ea" stroke="#7c5a3a" strokeWidth="3" />
+      <line x1="379" y1="208" x2="379" y2="354" stroke="#7c5a3a" strokeWidth="3" />
+      <rect x="370" y="262" width="6" height="40" rx="3" fill="#8d6e63" />
+      <rect x="383" y="262" width="6" height="40" rx="3" fill="#8d6e63" />
+
+      {/* ブラケット：ファサード（全体・左） */}
+      <path d="M150 80 h-14 v280 h14" fill="none" stroke="#fda4af" strokeWidth="2" />
+      <text x="118" y="225" textAnchor="end" fill="#fb7185" fontSize="16" fontWeight="bold">ファサード</text>
+      {/* ブラケット：パラペット（右上） */}
+      <path d="M468 80 h14 v78 h-14" fill="none" stroke="#fda4af" strokeWidth="2" />
+      <text x="492" y="124" fill="#fb7185" fontSize="15" fontWeight="bold">パラペット</text>
+      {/* ブラケット：店頭（右下） */}
+      <path d="M488 186 h14 v174 h-14" fill="none" stroke="#fda4af" strokeWidth="2" />
+      <text x="512" y="278" fill="#fb7185" fontSize="15" fontWeight="bold">店頭</text>
+      {/* パラペット看板 注記 */}
+      <text x="150" y="66" fill="#fb7185" fontSize="14" fontWeight="bold">パラペット看板</text>
+      <line x1="220" y1="72" x2="262" y2="112" stroke="#1e3a5f" strokeWidth="2" />
+    </svg>
+  </FigCard>
+);
+
+// ---- 問題9解説：売場レイアウト キーワード表（与条件） ----
+const LayoutTable = () => (
+  <SimpleTable
+    head={["キーワード", "意味", "基本方針"]}
+    rows={[
+      ["客動線", "顧客が店内を歩き回る経路", "なるべく長くして、顧客が店内をくまなく回るようにする"],
+      ["従業員動線", "店内と倉庫間の移動など、従業員が店内で移動する経路", "できるだけ短くして店員の作業を効率化し、客動線とはできるだけ重ならないようにする"],
+      ["商品動線", "商品が店内の棚に陳列されるまでに通る経路", "客動線とできるだけ重ならないようにする"],
+      ["ワンウェイコントロール", "客動線がスムーズに一方に流れるように制御すること", "店舗の入口から順番に奥に進み、店内を巡回して出口まで一方向で導くようにする"],
+      ["主通路", "多くの顧客が通る幅の広い通路", "店舗の入口から最も遠い対角線の地点までを主通路で結ぶようにする"],
+      ["副通路", "主通路から各売場へと誘導する通路", "主通路から副通路にうまく誘導するように、カテゴリーサインやエンドの陳列を工夫する"],
+      ["ゾーニング", "商品のグループを売場に配置すること", "顧客が商品を探しやすく買いやすいよう、商品群を一定の基準でまとめ、売場に自然な流れで配置する"],
+      ["マグネット", "顧客を引きつける売場", "売れ筋商品や、話題の商品、季節性のある商品、特売品などを陳列する"],
+    ]}
+  />
+);
+
+// ---- 問題11解説：売場の什器（image5 再現） ----
+const FixtureTable = () => (
+  <SimpleTable
+    head={["キーワード", "概要"]}
+    rows={[
+      ["ショーウィンドウ", "商品を展示して、店舗の外の歩行者の注意を引きつけ、店内に誘導する目的で設置"],
+      ["ステージ", "床より一段高いスペースを作り、そこに商品を陳列するもの。ステージの上にある商品は目立ちやすいため、重点商品の陳列などに使用"],
+      ["陳列台", "商品を陳列するための台で、様々な種類がある\n例）ゴンドラ（スーパーなどによくある、複数の棚がある陳列台）"],
+      ["ショーケース", "商品が見やすいようにガラスなどで出来ているケース\n①クローズ型（正面の扉が閉まるタイプ）\n②オープン型（正面にはガラスがないタイプ）"],
+      ["リーチインケース\n（クローズ型ショーケース）", "商品をケースの前面から補充する冷凍・冷蔵庫\n例）冷凍食品やアイスクリームなどに利用"],
+      ["ウォークインケース\n（クローズ型ショーケース）", "商品を後ろから補充する形の冷蔵庫\n例）コンビニエンスストアの飲料やビールなどに利用"],
+    ]}
+  />
+);
+
+// ---- 問題12解説：照明の方法（image6 再現） ----
+const LightingMethods = () => {
+  // 1セルの照明図を生成（天井線＋器具＋矢印）
+  const Cell = ({ x, label, type }) => {
+    const cx = x + 75;
+    return (
+      <g>
+        <text x={cx} y={28} textAnchor="middle" fill="#e2e8f0" fontSize="15" fontWeight="bold">
+          {label}
+        </text>
+        {/* 天井 */}
+        <line x1={x + 15} y1={48} x2={x + 135} y2={48} stroke="#1e3a5f" strokeWidth="4" />
+        <line x1={cx} y1={48} x2={cx} y2={70} stroke="#1e3a5f" strokeWidth="3" />
+        {type === "direct" && (
+          <>
+            <path d={`M${cx - 36} 108 a36 36 0 0 1 72 0 Z`} fill="#9ca3af" />
+            <path d={`M${cx - 22} 108 a22 22 0 0 0 44 0 Z`} fill="#f7d774" />
+            <path d={`M${cx} 138 v34 m-8 -10 l8 10 l8 -10`} fill="none" stroke="#e8833a" strokeWidth="7" strokeLinecap="round" strokeLinejoin="round" />
+          </>
+        )}
+        {type === "indirect" && (
+          <>
+            <circle cx={cx} cy={92} r={20} fill="#f7d774" />
+            <path d={`M${cx - 34} 100 a34 34 0 0 0 68 0 Z`} fill="#9ca3af" />
+            <path d={`M${cx - 14} 86 l-22 -16 m0 0 l13 0 m-13 0 l0 13`} fill="none" stroke="#e8833a" strokeWidth="6" strokeLinecap="round" strokeLinejoin="round" />
+            <path d={`M${cx + 14} 86 l22 -16 m0 0 l-13 0 m13 0 l0 13`} fill="none" stroke="#e8833a" strokeWidth="6" strokeLinecap="round" strokeLinejoin="round" />
+          </>
+        )}
+        {type === "semidirect" && (
+          <>
+            <path d={`M${cx - 36} 110 a36 36 0 0 1 72 0 Z`} fill="#f7d774" />
+            <path d={`M${cx - 22} 110 a22 22 0 0 0 44 0 Z`} fill="#fbe7a6" />
+            <path d={`M${cx} 140 v32 m-8 -10 l8 10 l8 -10`} fill="none" stroke="#e8833a" strokeWidth="7" strokeLinecap="round" strokeLinejoin="round" />
+            <path d={`M${cx - 20} 86 l-18 -12`} fill="none" stroke="#e8833a" strokeWidth="5" strokeLinecap="round" />
+            <path d={`M${cx + 20} 86 l18 -12`} fill="none" stroke="#e8833a" strokeWidth="5" strokeLinecap="round" />
+          </>
+        )}
+        {type === "semiindirect" && (
+          <>
+            <circle cx={cx} cy={90} r={18} fill="#f7d774" />
+            <path d={`M${cx - 34} 100 a34 34 0 0 0 68 0 Z`} fill="#f6d873" />
+            <path d={`M${cx} 128 v32 m-7 -9 l7 9 l7 -9`} fill="none" stroke="#e8833a" strokeWidth="6" strokeLinecap="round" strokeLinejoin="round" />
+            <path d={`M${cx - 16} 80 l-20 -14 m0 0 l12 0 m-12 0 l0 12`} fill="none" stroke="#e8833a" strokeWidth="5" strokeLinecap="round" strokeLinejoin="round" />
+            <path d={`M${cx + 16} 80 l20 -14 m0 0 l-12 0 m12 0 l0 12`} fill="none" stroke="#e8833a" strokeWidth="5" strokeLinecap="round" strokeLinejoin="round" />
+          </>
+        )}
+        {type === "diffuse" && (
+          <>
+            <circle cx={cx} cy={108} r={26} fill="#f7d774" />
+            <path d={`M${cx - 24} 84 l-20 -16`} fill="none" stroke="#e8833a" strokeWidth="6" strokeLinecap="round" />
+            <path d={`M${cx + 24} 84 l20 -16`} fill="none" stroke="#e8833a" strokeWidth="6" strokeLinecap="round" />
+            <path d={`M${cx - 24} 132 l-20 16`} fill="none" stroke="#e8833a" strokeWidth="6" strokeLinecap="round" />
+            <path d={`M${cx + 24} 132 l20 16`} fill="none" stroke="#e8833a" strokeWidth="6" strokeLinecap="round" />
+          </>
+        )}
+      </g>
+    );
+  };
+  return (
+    <FigCard>
+      <svg viewBox="0 0 780 380" className="h-auto w-[740px] max-w-full">
+        <text x="390" y="22" textAnchor="middle" fill="#f1f5f9" fontSize="18" fontWeight="bold">◆ 照明の方法</text>
+        <g transform="translate(0,30)">
+          <Cell x={10} label="直接照明" type="direct" />
+          <Cell x={250} label="間接照明" type="indirect" />
+          <Cell x={530} label="拡散照明" type="diffuse" />
+        </g>
+        <g transform="translate(0,210)">
+          <Cell x={10} label="半直接照明" type="semidirect" />
+          <Cell x={250} label="半間接照明" type="semiindirect" />
+        </g>
+      </svg>
+    </FigCard>
+  );
+};
+
+// ---- 問題13解説：照明と色彩（image7 再現） ----
+const LightingColorTable = () => (
+  <SimpleTable
+    head={["名称", "単位", "概要", "適用場面"]}
+    rows={[
+      ["光束", "ルーメン（lm）", "光源から放射された光の明るさを表す", "照明器具の明るさや、電力消費効率の比較をする"],
+      ["照度", "ルクス（lx）", "光によって照らされている面の明るさを表す（光源から離れるほど、照度は小さくなる）", "商品の注目度を変える\n例）店舗全般を500ルクスにして、重点陳列の照度を2,000ルクスにする"],
+      ["色温度", "ケルビン（K）", "光源が発している光の色（色合い）を数値で定量的に表す\n①色温度が高い：青白い光\n②色温度が低い：赤い光", "商品や売場の印象を変える\n例1）色温度を高くして、青空のようなさわやかな印象を与える。\n例2）色温度を低くして、夕方のように暖かく落ち着いた印象を与える。\n\n※参考\n・朝日や夕日の光：2,000K程度\n・正午の澄み切った空の太陽の光：約6,500K程度"],
+    ]}
+  />
+);
+
+// ---- 問題14問題：照明の基礎用語（空欄①〜④の与条件表） ----
+const LightingBlankTable = () => (
+  <SimpleTable
+    head={["用語", "内容"]}
+    rows={[
+      ["①", "光源から出てくる光の量を示す単位"],
+      ["②", "光源からある方向に向かう光の強さを示す単位"],
+      ["③", "色温度を示す単位"],
+      ["④", "ある物体を照らしたとき、その物体の色の見え方に及ぼす光源の性質"],
+    ]}
+  />
+);
+
+// ---- 問題14解説：照明の単位 全体表 ----
+const LightingUnitsTable = () => (
+  <SimpleTable
+    head={["用語", "内容"]}
+    rows={[
+      ["ルーメン（lm）", "光束\n光源から出る光の量を示す単位。"],
+      ["カンデラ（cd）", "光度\n光源からある方向に向かう光の強さを示す単位。"],
+      ["ルクス（Lx）", "照度\n光源に照らされる面の明るさを示す単位。"],
+      ["スチルブ（sb）", "輝度\nものの輝きの強さを示す単位。"],
+      ["ワット（w）", "定格ランプ電力\nランプの消費電力を示す単位"],
+      ["ケルビン（k）", "色温度を示す単位。高ければ青みがかった光色に、低ければ赤みがかった光色になる。"],
+      ["平均演色評価数", "ある物体を照らしたとき、その物体の色の見え方に及ぼす光源の性質"],
+    ]}
+  />
+);
+
+// ---- 問題15解説：都市計画法の区域（image8 再現） ----
+const CityPlanDiagram = () => (
+  <FigCard>
+    <svg viewBox="0 0 760 380" className="h-auto w-[720px] max-w-full">
+      {/* 接続線 */}
+      <path d="M150 150 H210" stroke="#64748b" strokeWidth="2" fill="none" />
+      <path d="M210 150 V90 H300" stroke="#64748b" strokeWidth="2" fill="none" />
+      <path d="M210 150 V285 H300" stroke="#64748b" strokeWidth="2" fill="none" />
+      <path d="M430 90 V55 H520" stroke="#64748b" strokeWidth="2" fill="none" />
+      <path d="M430 90 V200 H520" stroke="#64748b" strokeWidth="2" fill="none" />
+
+      {/* 都市計画法 */}
+      <rect x="20" y="128" width="130" height="44" rx="4" fill="#e8a87c" stroke="#c97c4a" />
+      <text x="85" y="156" textAnchor="middle" fill="#1e293b" fontSize="16" fontWeight="bold">都市計画法</text>
+
+      {/* 都市計画区域 */}
+      <rect x="300" y="68" width="130" height="44" rx="4" fill="#e8a87c" stroke="#c97c4a" />
+      <text x="365" y="96" textAnchor="middle" fill="#1e293b" fontSize="15" fontWeight="bold">都市計画区域</text>
+      <text x="300" y="128" fill="#94a3b8" fontSize="11">都市計画制度上で、</text>
+      <text x="300" y="143" fill="#94a3b8" fontSize="11">都市とされている範囲</text>
+      <text x="300" y="158" fill="#94a3b8" fontSize="11">（都道府県が指定）</text>
+
+      {/* 準都市計画区域 */}
+      <rect x="300" y="263" width="130" height="44" rx="4" fill="#e8a87c" stroke="#c97c4a" />
+      <text x="365" y="291" textAnchor="middle" fill="#1e293b" fontSize="14" fontWeight="bold">準都市計画区域</text>
+      <text x="300" y="323" fill="#94a3b8" fontSize="11">都市計画区域以外で、</text>
+      <text x="300" y="338" fill="#94a3b8" fontSize="11">乱開発が懸念される地域</text>
+      <text x="300" y="353" fill="#94a3b8" fontSize="11">（都道府県が指定）</text>
+
+      {/* 市街化区域 */}
+      <rect x="520" y="33" width="150" height="44" rx="4" fill="#f5e98c" stroke="#d4c14a" />
+      <text x="595" y="61" textAnchor="middle" fill="#1e293b" fontSize="15" fontWeight="bold">市街化区域</text>
+      <text x="520" y="95" fill="#94a3b8" fontSize="11">すでに市街地になってい</text>
+      <text x="520" y="110" fill="#94a3b8" fontSize="11">る地域や、今後計画的</text>
+      <text x="520" y="125" fill="#94a3b8" fontSize="11">に市街化する地域</text>
+
+      {/* 市街化調整区域 */}
+      <rect x="520" y="178" width="150" height="44" rx="4" fill="#f5e98c" stroke="#d4c14a" />
+      <text x="595" y="206" textAnchor="middle" fill="#1e293b" fontSize="14" fontWeight="bold">市街化調整区域</text>
+      <text x="520" y="240" fill="#94a3b8" fontSize="11">市街化を抑制する地域</text>
+
+      {/* 線引き（破線＋両矢印） */}
+      <line x1="520" y1="128" x2="690" y2="128" stroke="#3b82f6" strokeWidth="2.5" strokeDasharray="10 5" />
+      <path d="M700 60 v135 m-7 -10 l7 10 l7 -10 m-14 -115 l7 -10 l7 10" fill="none" stroke="#94a3b8" strokeWidth="2" />
+      <text x="700" y="124" fill="#38bdf8" fontSize="15" fontWeight="bold">線引き</text>
+      <text x="700" y="142" fill="#94a3b8" fontSize="11">（2つの区域を</text>
+      <text x="700" y="156" fill="#94a3b8" fontSize="11">区分すること）</text>
+    </svg>
+  </FigCard>
+);
+
+// 図表ディスパッチャ（key→コンポーネント）
+const renderFig = (key) => {
+  switch (key) {
+    case "reillyMap":
+      return <ReillyMap />;
+    case "storeFunctionTable":
+      return <StoreFunctionTable />;
+    case "salesFormatTable":
+      return <SalesFormatTable />;
+    case "facadeFig":
+      return <FacadeFig />;
+    case "layoutTable":
+      return <LayoutTable />;
+    case "fixtureTable":
+      return <FixtureTable />;
+    case "lightingMethods":
+      return <LightingMethods />;
+    case "lightingColorTable":
+      return <LightingColorTable />;
+    case "lightingBlankTable":
+      return <LightingBlankTable />;
+    case "lightingUnitsTable":
+      return <LightingUnitsTable />;
+    case "cityPlanDiagram":
+      return <CityPlanDiagram />;
+    default:
+      return null;
+  }
+};
+
+// 「ここが重要」風のノートボックス
+const NoteBox = ({ title, body }) => (
+  <div className="my-3 rounded-xl border border-sky-700/60 bg-sky-950/40 p-4">
+    <div className="mb-2 flex items-center gap-2 font-semibold text-sky-300">
+      <BookOpen className="h-4 w-4" />
+      {title || "ここが重要"}
+    </div>
+    <div className="whitespace-pre-wrap text-sm leading-relaxed text-slate-200">
+      {body}
+    </div>
+  </div>
+);
+
+// ===================================================================
+// 問題データ（全18問・ノンカット収録：問題文・選択肢・正解・解説レジュメをそのまま格納）
+// ===================================================================
+const QUESTIONS = [
   {
     id: 1,
-    category: "商圏の理論",
+    no: 1,
+    title: "商圏の理論1",
+    src: SOURCE,
+    category: CAT_LOC,
     question: "商圏の理論に関する記述として、最も不適切なものはどれか。",
-    options: [
-      { id: 'ア', text: "ライリーの法則を用いて、2つの都市がその間にある都市から顧客を集客する割合を求めることができる。" },
-      { id: 'イ', text: "ライリー＆コンバースの法則を用いて、2つの都市の商圏分岐点を求めることができる。" },
-      { id: 'ウ', text: "ライリーの法則は、最寄品の商圏分析よりも、買回品の商圏分析をするのに適している。" },
-      { id: 'エ', text: "ライリー＆コンバースの法則を用いて、ある地域の消費者が、ある商業集積地へ買い物にでかける確率を求めることができる。" },
+    choices: [
+      "ライリーの法則を用いて、2つの都市がその間にある都市から顧客を集客する割合を求めることができる。",
+      "ライリー＆コンバースの法則を用いて、2つの都市の商圏分岐点を求めることができる。",
+      "ライリーの法則は、最寄品の商圏分析よりも、買回品の商圏分析をするのに適している。",
+      "ライリー＆コンバースの法則を用いて、ある地域の消費者が、ある商業集積地へ買い物にでかける確率を求めることができる。",
     ],
-    correctAnswer: 'エ',
-    explanation: (
-      <div className="space-y-4">
-        <p>正解は <strong>エ</strong> です。</p>
-        <p><strong>エ</strong> は不適切です。ライリー＆コンバースの法則は商圏分岐点を求めるものであり、「ある商業集積地へ買い物に出かける確率」を求めるのは「ハフ・モデル」です。</p>
-        <div className="bg-blue-50 p-4 rounded-lg border border-blue-200">
-          <h4 className="font-bold text-blue-800 mb-2">【ここが重要】商圏の理論</h4>
-          <table className="w-full text-sm text-left border-collapse bg-white">
-            <tbody>
-              <tr className="border-b">
-                <th className="p-2 bg-blue-100 font-semibold w-1/3">ライリーの法則</th>
-                <td className="p-2">2つの都市が中間都市から顧客を吸引する割合は、人口に比例し、距離の2乗に反比例する。買回品向き。</td>
-              </tr>
-              <tr>
-                <th className="p-2 bg-blue-100 font-semibold">ライリー＆コンバースの法則</th>
-                <td className="p-2">ライリーの法則に基づき、2都市間の「商圏分岐点」を計算する法則。</td>
-              </tr>
-            </tbody>
-          </table>
-        </div>
-      </div>
-    )
+    answer: 3,
+    explanation: [
+      {
+        t: "note",
+        title: "ここが重要",
+        v: `　本問では商圏の理論（法則）について問われています。
+商圏の理論については、次のようなものがあります。
+
+●ライリーの法則
+「2つの都市がその間にある都市から、顧客を吸引する割合は、その2つの都市の人口に比例し、距離の2乗に反比例する」という法則です。式で示すと次のようになります。
+　Aの購買金額 ／ Bの購買金額 ＝ Aの人口 ／ Bの人口 ×（ Bとの距離 ／ Aとの距離 ）²
+なお、この法則は、ライリーが米国において買回品の購買を研究した結果、提唱したものです。ただし、あまりにも単純化し過ぎているとの批判も多く最寄品の購買などには、あまり向きません。実際は商品の特性に応じて、距離のパラメータを（買い物に行くまでにかかる時間や費用、利用できる公共の交通機関の頻度なども考慮して）調整した方がよいと言われています。
+
+●ライリー＆コンバースの法則
+ライリーの法則に基づいた、商圏分岐点（2つの都市への吸引力が同じになる地点）、を計算するための法則です。式で示すと次のようになります。
+　Aとの距離 ＝ AB間の距離 ／（ 1＋√( Bの人口 ／ Aの人口 ) ）
+ここで、都市Aとの距離は、商圏分岐点を表しています。都市Bの人口に対して、都市Aの人口が少なければ、商圏分岐点は都市Aに近づき、逆に都市Aの人口が多ければ都市Aから遠ざかることになります。
+この2つの法則については過去に何度か出題されています。これらの公式は、人口や距離が、商圏にどのような影響を与えることを示しているのか、しっかりと押さえておきましょう。`,
+      },
+      {
+        t: "p",
+        v: `ア　○：　ライリーの法則とは、「2つの都市(A,B)が、その間にある都市(C)から、それぞれどのぐらいの購買力を吸収できるかを示すもので、その割合は都市AとBの人口に比例し、都市CからAとBへの距離の2乗に反比例する」という法則です。よって記述は適切です。
+
+イ　○：　ライリー＆コンバースの法則は、ライリーの法則に基づいた、2つの都市の間の商圏分岐点を計算するための法則です。よって記述は適切です。
+
+ウ　○：　ライリーの法則は、ライリーが米国において買回品の購買を研究した結果、提唱した法則です。あまりにも単純化し過ぎているとの批判も多く最寄品の購買などには、あまり向きません。よって記述は適切です。
+
+エ　×：　ライリー＆コンバースの法則は、ライリーの法則に基づいた、2つの都市の間の商圏分岐点を計算するための法則です。選択肢の記述は「ハフ・モデル」に関する内容です。よって記述は不適切です。`,
+      },
+    ],
   },
   {
     id: 2,
-    category: "商圏の理論 (計算)",
+    no: 2,
+    title: "商圏の理論2",
+    src: SOURCE,
+    category: CAT_LOC,
     question: "ライリーの法則を用いてＡ市とＢ市がＺ町から吸引する購買力の比率を求める場合、最も適切なものを下記の解答群から選べ。",
-    diagram: (
-      <div className="flex items-center justify-between p-6 bg-gray-100 rounded-lg my-4 text-sm font-bold">
-        <div className="bg-white p-4 border-2 border-gray-400 rounded text-center w-24">
-          <div>A市</div>
-          <div className="text-xs font-normal">人口30万人</div>
-        </div>
-        <div className="flex-1 flex flex-col items-center mx-2">
-          <div className="text-xs text-gray-500">4km</div>
-          <div className="h-0.5 w-full bg-gray-400 relative"></div>
-        </div>
-        <div className="bg-white p-3 border-2 border-gray-400 rounded-full text-center w-20 h-20 flex items-center justify-center">
-          Z町
-        </div>
-        <div className="flex-1 flex flex-col items-center mx-2">
-          <div className="text-xs text-gray-500">8km</div>
-          <div className="h-0.5 w-full bg-gray-400 relative"></div>
-        </div>
-        <div className="bg-white p-4 border-2 border-gray-400 rounded text-center w-24">
-          <div>B市</div>
-          <div className="text-xs font-normal">人口60万人</div>
-        </div>
-      </div>
-    ),
-    options: [
-      { id: 'ア', text: "Ａ市：Ｂ市 ＝ １：２" },
-      { id: 'イ', text: "Ａ市：Ｂ市 ＝ １：３" },
-      { id: 'ウ', text: "Ａ市：Ｂ市 ＝ ２：１" },
-      { id: 'エ', text: "Ａ市：Ｂ市 ＝ ３：１" },
+    problemFig: "reillyMap",
+    choices: [
+      "Ａ市：Ｂ市 ＝ １：２",
+      "Ａ市：Ｂ市 ＝ １：３",
+      "Ａ市：Ｂ市 ＝ ２：１",
+      "Ａ市：Ｂ市 ＝ ３：１",
     ],
-    correctAnswer: 'ウ',
-    explanation: (
-      <div className="space-y-4">
-        <p>正解は <strong>ウ</strong> です。</p>
-        <div className="bg-gray-50 p-4 rounded border">
-          <p className="mb-2 font-bold">計算式：</p>
-          <p className="font-mono text-sm bg-white p-2 border rounded">
-            (Aの吸引力 / Bの吸引力) <br/>
-            = (A人口 / B人口) × (B距離 / A距離)² <br/>
-            = (30万 / 60万) × (8km / 4km)² <br/>
-            = 0.5 × (2)² <br/>
-            = 0.5 × 4 <br/>
-            = 2
-          </p>
-          <p className="mt-2">したがって、A市：B市 ＝ 2：1 となります。</p>
-        </div>
-      </div>
-    )
+    answer: 2,
+    explanation: [
+      {
+        t: "note",
+        title: "ここが重要",
+        v: `本問では、ライリーの法則を用いた商圏分析の知識が問われています。
+
+●ライリーの法則
+2つの都市の間にある街から、それぞれどれぐらいの購買力を吸引するかを示した法則です。ライリーの法則では、2つの都市に流れる購買金額の割合は「都市の人口に比例し、距離の2乗に反比例する」ことを示しています。2つの都市をA市、B市とした場合、ライリーの法則は次のようになります。
+　Aの購買金額 ／ Bの購買金額 ＝ Aの人口 ／ Bの人口 ×（ Bとの距離 ／ Aとの距離 ）²
+計算問題にも対応できるよう、公式をしっかり押さえておきましょう。
+では、本問にあてはめてみましょう。`,
+      },
+      { t: "fig", v: "reillyMap" },
+      {
+        t: "p",
+        v: `吸引する購買力の比率 ＝ Aの人口 ／ Bの人口 ×（ Bとの距離 ／ Aとの距離 ）²
+＝ 30万人 ÷ 60万人 ×（ 8km ÷ 4km ）² ＝ 0.5 × 4 ＝ 2
+したがって、A市：B市 ＝ 2：1 となり、選択肢ウが正解です。`,
+      },
+    ],
   },
   {
     id: 3,
-    category: "商店街・共同店舗",
+    no: 3,
+    title: "商店街・共同店舗",
+    src: SOURCE,
+    category: CAT_LOC,
     question: "商店街や共同店舗に関する記述として、最も不適切なものはどれか。",
-    options: [
-      { id: 'ア', text: "繁栄している商店街は、衰退している商店街よりも、積極的に祭りやイベントを実施している。" },
-      { id: 'イ', text: "街灯の整備は、商店街の持つ「安全性や快適性」の機能を強化することになる。" },
-      { id: 'ウ', text: "共同店舗は、複数の店舗が集まって商業集積の機能を実現するものだが、大型ショッピングセンターのようなワンストップショッピング機能を提供することはできない。" },
-      { id: 'エ', text: "共同店舗の経営は、複数の事業者による協同組合や合弁会社という形をとる場合が多く、運営が難しいという問題がある。" },
+    choices: [
+      "繁栄している商店街は、衰退している商店街よりも、積極的に祭りやイベントを実施している。",
+      "街灯の整備は、商店街の持つ「安全性や快適性」の機能を強化することになる。",
+      "共同店舗は、複数の店舗が集まって商業集積の機能を実現するものだが、大型ショッピングセンターのようなワンストップショッピング機能を提供することはできない。",
+      "共同店舗の経営は、複数の事業者による協同組合や合弁会社という形をとる場合が多く、運営が難しいという問題がある。",
     ],
-    correctAnswer: 'ウ',
-    explanation: (
-      <div className="space-y-4">
-        <p>正解は <strong>ウ</strong> です。</p>
-        <p><strong>ウ</strong> は不適切です。共同店舗はテナントビルなどを作り商業集積機能を実現するもので、大型ショッピングセンターのようなワンストップショッピング機能を提供することが<strong>できます</strong>。</p>
-        <div className="bg-green-50 p-4 rounded-lg border border-green-200">
-          <h4 className="font-bold text-green-800 mb-2">【ここが重要】商店街の機能</h4>
-          <ul className="list-disc pl-5 text-sm space-y-1">
-            <li><strong>利便性:</strong> ワンストップショッピングなど。</li>
-            <li><strong>安全性・快適性:</strong> アーケード、街灯、カラー舗装、バリアフリーなど。</li>
-            <li><strong>情報性:</strong> 案内板、ミニコミ誌など。</li>
-            <li><strong>娯楽性・文化性:</strong> 祭り、イベント、コミュニティ機能。</li>
-          </ul>
-        </div>
-      </div>
-    )
+    answer: 2,
+    explanation: [
+      {
+        t: "note",
+        title: "ここが重要",
+        v: `本問では商業集積の一形態である、商店街や共同店舗について問われています。
+商店街や共同店舗に関して、押さえておきたいポイントは次のようになります。
+
+●商店街
+商店街は、店舗が自然発生的に集まって形成された商業集積です。近年では、後継者不足による問題や、郊外の大規模ショッピングセンターなどの影響で、古くからの商店街が衰退していく現象が見られます。こうした衰退を食い止め、商店街を活性化するために、商店街が持つ、次のような機能を強化することが重要となります。
+
+【商店街が持つ機能 と 特徴】
+・利便性：一ヶ所でまとめて買い物ができる「ワンストップショッピング」ができるなど、買い物が便利になること
+・安全性／快適性：商店街が共同でアーケードや街灯、カラー舗装、歩行者天国などを整備することで、安全で快適に買い物ができること
+・情報性：案内版やミニコミ誌などを提供することで、買い物に役立つ情報が得られること
+・娯楽性／文化性／コミュニティ：飲食店、映画館、カルチャーセンター、祭りなどのイベントを提供することで、楽しみや文化の活用、地域でのふれあいなどを提供すること
+
+●共同店舗
+共同店舗は、複数の店舗が集まってテナントビルなどを作り、商業集積の機能を実現するものです。共同店舗の経営は、一般的に、複数の事業者による協同組合や合弁会社という形になるため、運営が難しいという問題があります。また、集客力の強い共同店舗にするためには、店舗コンセプトの設定や、魅力ある店舗の参加、メンバーの協力体制、共同での販売促進活動などが必要です。
+
+商店街の抱える最も大きな問題は、大型ショッピングセンターなどの郊外への進出と捉えられがちですが、現在では後継者不足の方が深刻になっている点を、押さえておきましょう。`,
+      },
+      {
+        t: "p",
+        v: `ア　○：
+祭りやイベントは、商店街の持つ機能の娯楽性、文化性、コミュニティなどに該当し、一般的に繁栄している商店街ほど多く実施しています。よって記述は適切です。
+
+イ　○：
+街灯、アーケード、カラー舗装などの整備やバリアフリーの促進は、安全性や快適性を高めることに繋がります。よって記述は適切です。
+
+ウ　×：
+共同店舗は、複数の店舗が集まってテナントビルなどを作り、商業集積の機能を実現するものです。共同店舗にすることで、大型のショッピングセンターのようなワンストップショッピング機能を提供することができます。よって記述は不適切です。
+
+エ　○：
+共同店舗は複数の事業者が共同で経営するため、一般的に合意形成が難しいといった問題があります。よって記述は適切です。`,
+      },
+    ],
   },
   {
     id: 4,
-    category: "ショッピングセンター",
+    no: 4,
+    title: "ショッピングセンター",
+    src: SOURCE,
+    category: CAT_LOC,
     question: "ショッピングセンターに関する説明として、最も不適切なものはどれか。",
-    options: [
-      { id: 'ア', text: "ショッピングセンターは、デベロッパーなどによって計画的に作られた商業施設である。" },
-      { id: 'イ', text: "一般的なショッピングセンターは、核店舗またはキーテナントと呼ばれる百貨店やスーパーなどの大型店舗を中心に、専門店や娯楽施設から構成されることが多い。" },
-      { id: 'ウ', text: "アウトレットモールとは、広大な売場面積と、豊富な品揃え、低価格で、まとめ買いをする顧客をターゲットとした、大型の小売店舗である。" },
-      { id: 'エ', text: "パワーセンターとは、カテゴリーキラーと呼ばれる大型専門店を複数集めたショッピングセンターである。" },
+    choices: [
+      "ショッピングセンターは、デベロッパーなどによって計画的に作られた商業施設である。",
+      "一般的なショッピングセンターは、核店舗またはキーテナントと呼ばれる百貨店やスーパーなどの大型店舗を中心に、専門店や娯楽施設から構成されることが多い。",
+      "アウトレットモールとは、広大な売場面積と、豊富な品揃え、低価格で、まとめ買いをする顧客をターゲットとした、大型の小売店舗である。",
+      "パワーセンターとは、カテゴリーキラーと呼ばれる大型専門店を複数集めたショッピングセンターである。",
     ],
-    correctAnswer: 'ウ',
-    explanation: (
-      <div className="space-y-4">
-        <p>正解は <strong>ウ</strong> です。</p>
-        <p><strong>ウ</strong> は不適切です。記述の内容は「ハイパーマーケット」等に近いです。アウトレットモールは、メーカーや小売の過剰在庫、旧モデル、キズものなどを安価で販売する商業集積のことです。</p>
-        <div className="bg-yellow-50 p-4 rounded-lg border border-yellow-200 text-sm">
-          <p><strong>パワーセンター:</strong> カテゴリーキラー（玩具、家電など特定分野の大型専門店）を複数集めたSC。</p>
-          <p><strong>デベロッパー:</strong> 開発の専門業者。立地選定、配置、設計などを計画的に行う。</p>
-        </div>
-      </div>
-    )
+    answer: 2,
+    explanation: [
+      {
+        t: "note",
+        title: "ここが重要",
+        v: `本問ではショッピングセンター(SC)の知識が問われています。
+ショッピングセンターは、デベロッパー（開発の専門業者）が、立地や店舗の選定、配置、施設の設計などを計画的に行い、全体のコンセプトを統一して作った商業集積のことです。
+代表的なものに、アウトレットモールやパワーセンターがあります。
+「デベロッパー」や、「カテゴリーキラー」の意味については、しっかりと押さえておきましょう。`,
+      },
+      {
+        t: "p",
+        v: `ア　○：ショッピングセンターは、デベロッパーと呼ばれる商業施設の開発者が、立地や店舗の選定、配置、設計などを計画的に行って作られた商業施設です。よって記述は適切です。
+
+イ　○：一般的なショッピングセンターは、核店舗もしくはキーテナントと呼ばれる百貨店やスーパーなどの大型店舗を中心に、専門店や飲食店、娯楽施設や駐車場などから構成されることが多くなっています。近年ではオフィスや行政機関が同居しているショッピングセンターもあります。よって記述は適切です。
+
+ウ　×：アウトレットモールは、メーカーや小売の、過剰在庫、旧モデル、キズものなどを安価で販売する商業集積のことです。選択肢の記述は、ハイパーマーケットに関する内容です。よって記述は不適切です。
+
+エ　○：パワーセンターは、カテゴリーキラーと呼ばれる特定の商品分野の品揃えが豊富で、かつ低価格で販売する大型専門店を複数集めたショッピングセンターです。よって記述は適切です。`,
+      },
+    ],
   },
   {
     id: 5,
-    category: "店舗機能",
-    question: "店舗機能に関する記述の組合せとして、最も不適切なものはどれか。",
-    options: [
-      { id: 'ア', text: "情報発信機能　－　新聞に売り出しのチラシを入れたり、メールマガジンでイベントを告知する。" },
-      { id: 'イ', text: "選択機能　－　美容室をガラス張りにして店内のカットの様子が見られるようにしたり、店頭に割引券を置く。" },
-      { id: 'ウ', text: "演出機能　－　野菜売り場で、野菜がより新鮮に見えるように照明の種類や角度を調整する。" },
-      { id: 'エ', text: "購入促進機能　－　食肉コーナーで新商品のウィンナーを焼いて来店客に試食を勧める。" },
+    no: 5,
+    title: "店舗機能",
+    src: SOURCE,
+    category: CAT_DESIGN,
+    question: "　店舗機能に関する記述の組合せとして、最も不適切なものはどれか。",
+    choices: [
+      "情報発信機能　－　新聞に売り出しのチラシを入れたり、メールマガジンでイベントを告知する。",
+      "選択機能　－　美容室をガラス張りにして店内のカットの様子が見られるようにしたり、店頭に割引券を置く。",
+      "演出機能　－　野菜売り場で、野菜がより新鮮に見えるように照明の種類や角度を調整する。",
+      "購入促進機能　－　食肉コーナーで新商品のウィンナーを焼いて来店客に試食を勧める。",
     ],
-    correctAnswer: 'イ',
-    explanation: (
-      <div className="space-y-4">
-        <p>正解は <strong>イ</strong> です。</p>
-        <p><strong>イ</strong> は不適切です。店内の様子を見せたり割引券を置くのは、顧客を店内に「誘導」するための<strong>誘導機能</strong>に関する記述です。選択機能は「選びやすい陳列」などを指します。</p>
-        <table className="w-full text-xs text-left border-collapse bg-white mt-2">
-          <thead>
-            <tr className="bg-gray-100 border-b"><th className="p-2">機能</th><th className="p-2">概要</th></tr>
-          </thead>
-          <tbody>
-            <tr className="border-b"><td className="p-2 font-bold">訴求機能</td><td className="p-2">存在を知ってもらう（看板など）</td></tr>
-            <tr className="border-b"><td className="p-2 font-bold">誘導機能</td><td className="p-2">店内へ入らせる（店頭演出など）</td></tr>
-            <tr className="border-b"><td className="p-2 font-bold">演出機能</td><td className="p-2">購買意欲を高める（照明、BGM）</td></tr>
-            <tr className="border-b"><td className="p-2 font-bold">選択機能</td><td className="p-2">選びやすくする（陳列）</td></tr>
-            <tr><td className="p-2 font-bold">購入促進</td><td className="p-2">決断させる（POP、接客、試食）</td></tr>
-          </tbody>
-        </table>
-      </div>
-    )
+    answer: 1,
+    explanation: [
+      {
+        t: "note",
+        title: "ここが重要",
+        v: `　本問では店舗機能の内容を問われています。
+　店舗機能には次のようなものがあります。`,
+      },
+      { t: "fig", v: "storeFunctionTable" },
+      {
+        t: "p",
+        v: `　訴求機能と誘導機能が混同しやすい方は、購入してもらう上で最初に必要となるのが、訴求機能（知らしめる）であり、次の段階として誘導機能（入らせる・回らせる）があると覚えておくと良いでしょう。
+
+ア　○：
+　情報発信機能とは、顧客に店舗や商品などの情報を発信する機能です。具体的には、チラシやメールマガジン、案内板や館内放送を利用して、店舗や商品の情報を発信することなどが該当します。よって記述は適切です。
+
+イ　×：
+　選択機能とは、顧客に商品を選ばせる機能です。手に取りやすく、選びやすい商品陳列などが該当します。選択肢の記述は「誘導機能」に関する内容です。よって記述は不適切です。
+
+ウ　○：
+　演出機能とは、商品の魅力を演出し、顧客の購買欲求を高める機能です。具体的には、展示の陳列や色彩、照明などを工夫したり、BGMをかけて雰囲気を演出するなどが該当します。よって記述は適切です。
+
+エ　○：
+　購入促進機能は、顧客に最終的に購買行動を取ってもらうための機能です。具体的には、POPなどで品質や価格を明確にしたり、試食を通じて実際に味わってもらったり、接客により購入を促進するなどが該当します。よって記述は適切です。`,
+      },
+    ],
   },
   {
     id: 6,
-    category: "販売形態",
-    question: "販売形態に関する記述として、最も不適切なものはどれか。",
-    options: [
-      { id: 'ア', text: "対面販売のメリットとして、商品の管理がしやすく、破損や汚れなどのロスが少ないことが挙げられる。" },
-      { id: 'イ', text: "買回品の販売では、側面販売が採用されることが多い。" },
-      { id: 'ウ', text: "セルフサービス型の販売形態は、多くのスーパーマーケットやコンビニエンスストアで採用されている。" },
-      { id: 'エ', text: "側面販売は、店員が顧客の要望や疑問などに細かく応えながら、その顧客にあった商品を勧める販売形態で、代表的なものに化粧品がある。" },
+    no: 6,
+    title: "販売形態",
+    src: SOURCE,
+    category: CAT_DESIGN,
+    question: "　販売形態に関する記述として、最も不適切なものはどれか。",
+    choices: [
+      "対面販売のメリットとして、商品の管理がしやすく、破損や汚れなどのロスが少ないことが挙げられる。",
+      "買回品の販売では、側面販売が採用されることが多い。",
+      "セルフサービス型の販売形態は、多くのスーパーマーケットやコンビニエンスストアで採用されている。",
+      "側面販売は、店員が顧客の要望や疑問などに細かく応えながら、その顧客にあった商品を勧める販売形態で、代表的なものに化粧品がある。",
     ],
-    correctAnswer: 'エ',
-    explanation: (
-      <div className="space-y-4">
-        <p>正解は <strong>エ</strong> です。</p>
-        <p><strong>エ</strong> は不適切です。記述のような顧客に密着した対応（化粧品など）は<strong>対面販売</strong>の特徴です。側面販売は、販売員が顧客と同じ側に立ち、必要に応じて説明する形態（家電や衣料品などの買回品）です。</p>
-      </div>
-    )
+    answer: 3,
+    explanation: [
+      {
+        t: "note",
+        title: "ここが重要",
+        v: `　本問では販売形態の内容を問われています。
+　小売店の販売形態には次のようなものがあります。`,
+      },
+      { t: "fig", v: "salesFormatTable" },
+      {
+        t: "p",
+        v: `　各販売形態の対象商品やメリット、デメリットは、丸暗記ではなく、各販売形態の特徴を踏まえた上で、なぜそうなるか理由をきちんと理解しましょう。
+
+ア　○：
+　対面販売では、顧客が自由に商品に触れないように、陳列ケースなどに入れる場合が多く、商品は常に販売員によって管理されています。このため、商品の管理がしやすく、破損や汚れなどの商品ロスが少ないメリットがあります。よって記述は適切です。
+
+イ　○：
+　買回品とは、消費者が複数の店舗や売り場に足を運び購買を検討するような製品で、家電品などが該当します。これらの製品の販売には、一般的に側面販売が採用され、必要に応じて店員が商品説明などをします。よって記述は適切です。
+
+ウ　○：
+　スーパーマーケットやコンビニエンスストアでは、セルフサービスの販売形態が採用されます。これは取り扱い商品の多くが、既に商品説明が不要な最寄品であり、顧客自身で商品を自由に選べるためです。また比較的、商品が安価であることも理由にあります。よって記述は適切です。
+
+エ　×：
+　側面販売では、必要に応じて商品説明などを行いますが、一般的には、選択肢の記述にあるような顧客に密着した対応はしません。代表例として化粧品を挙げていることからも明らかなように、選択肢の記述は「対面販売」に関する内容です。よって記述は不適切です。`,
+      },
+    ],
   },
   {
     id: 7,
-    category: "店舗の外装",
-    question: "店舗の外装に関する記述として、最も適切なものはどれか。",
-    options: [
-      { id: 'ア', text: "袖看板とは、看板の一種で店頭の前の歩道に置かれるものである。" },
-      { id: 'イ', text: "ファサードは、店舗正面の内、パラペットより下の部分を指す。" },
-      { id: 'ウ', text: "パラペットとは、店頭の上部にあたる部分で、店舗イメージを伝えるための看板などに利用される。" },
-      { id: 'エ', text: "スタンド看板とは、看板の一種で屋上に立てられるものである。" },
+    no: 7,
+    title: "店舗の外装",
+    src: SOURCE,
+    category: CAT_DESIGN,
+    question: "　店舗の外装に関する記述として、最も適切なものはどれか。",
+    choices: [
+      "袖看板とは、看板の一種で店頭の前の歩道に置かれるものである。",
+      "ファサードは、店舗正面の内、パラペットより下の部分を指す。",
+      "パラペットとは、店頭の上部にあたる部分で、店舗イメージを伝えるための看板などに利用される。",
+      "スタンド看板とは、看板の一種で屋上に立てられるものである。",
     ],
-    correctAnswer: 'ウ',
-    explanation: (
-      <div className="space-y-4">
-        <p>正解は <strong>ウ</strong> です。</p>
-        <p>パラペットはファサードの上部（入口上部）で、店名看板などが設置される場所です。</p>
-        <div className="border-2 border-gray-300 p-4 rounded bg-gray-50 flex flex-col items-center">
-          <div className="text-sm font-bold mb-2">ファサード (店舗正面全体)</div>
-          <div className="w-48 h-12 bg-blue-600 text-white flex items-center justify-center border-2 border-black mb-1">
-            パラペット (看板)
-          </div>
-          <div className="w-64 h-32 bg-yellow-100 border-2 border-black relative">
-            <div className="absolute top-1/2 left-1/2 transform -translate-x-1/2 -translate-y-1/2 text-gray-500">
-              店頭 (入口など)
-            </div>
-          </div>
-        </div>
-        <ul className="text-sm list-disc pl-5 mt-2">
-          <li><strong>袖看板:</strong> 道路に突き出す看板。</li>
-          <li><strong>スタンド看板:</strong> 歩道に置く看板。</li>
-          <li><strong>ファサード:</strong> 店舗の「顔」となる正面全体。</li>
-        </ul>
-      </div>
-    )
+    answer: 2,
+    explanation: [
+      {
+        t: "note",
+        title: "ここが重要",
+        v: `　本問では店舗の外装について問われています。
+　店舗の外装は、訴求機能や誘導機能を担う重要なものです。外装を構成する要素は次のようになります。`,
+      },
+      { t: "fig", v: "facadeFig" },
+      {
+        t: "p",
+        v: `●ファサード
+　店舗の正面の外観のこと。ファサードは店舗の顔となり、店舗の存在を訴求していくもの。
+　※注：店頭と言った場合、広い意味ではファサードとほぼ同じだが、狭い意味では、ファサードのうち、パラペットよりも下部（シャッターボックスから下の部分）を指す。
+
+●パラペット
+　ファサードの上部を意味し、店の名前などの看板がある部分。
+
+●看板
+・パラペット看板：パラペット部分にある看板。
+・屋上看板：屋上に立てた看板。
+・袖看板：店舗から道路に突き出すように設置された看板。
+・スタンド看板：店頭の前の歩道に置く看板。
+
+　ファサード、パラペット、店頭の関係は混乱しやすいので、「ファサード ＝ (ウエ)パラペット ＋ 店頭」と覚えるとよいでしょう。
+
+ア　×：
+　袖看板とは、店舗から道路に突き出すように設置された看板のことです。選択肢の記述は、「スタンド看板」に関する内容です。よって記述は不適切です。
+
+イ　×：
+　ファサードは、パラペットも含めた店舗正面の全体を指します。よって記述は不適切です。
+
+ウ　○：
+　パラペットは、建物正面の入口上部のことです。この位置にパラペット看板を設置することで、顧客が店舗イメージを持ちやすくなり顧客訴求に役立ちます。よって記述は適切です。
+
+エ　×：
+　スタンド看板とは、店頭の前の歩道に置く看板のことです。選択肢の記述は、「屋上看板」に関する内容です。よって記述は不適切です。`,
+      },
+    ],
   },
   {
     id: 8,
-    category: "店舗の出入口",
-    question: "店舗の出入り口に関する記述として、最も不適切なものはどれか。",
-    options: [
-      { id: 'ア', text: "コンビニエンスストアは、一般的に透視度が高くなるように設計されている。" },
-      { id: 'イ', text: "防音効果を高めるには、開放感が低くなるように設計した方がよい。" },
-      { id: 'ウ', text: "宝石小売店の高級感を高めるためには、店舗の開放度を低く設計した方がよい。" },
-      { id: 'エ', text: "透視度が高い美容室は、顧客が親しみを持ちやすくなる効果を期待できる。" },
+    no: 8,
+    title: "店舗の出入口",
+    src: SOURCE,
+    category: CAT_DESIGN,
+    question: "　店舗の出入り口に関する記述として、最も不適切なものはどれか。",
+    choices: [
+      "コンビニエンスストアは、一般的に透視度が高くなるように設計されている。",
+      "防音効果を高めるには、開放感が低くなるように設計した方がよい。",
+      "宝石小売店の高級感を高めるためには、店舗の開放度を低く設計した方がよい。",
+      "透視度が高い美容室は、顧客が親しみを持ちやすくなる効果を期待できる。",
     ],
-    correctAnswer: 'イ',
-    explanation: (
-      <div className="space-y-4">
-        <p>正解は <strong>イ</strong> です。</p>
-        <p><strong>イ</strong> は不適切です。「開放感」は「透視度（中が見える度合い）」のことです。防音に必要なのは入り口の幅を狭くするなどの「開放度（物理的な開け放ち）」を低くすることであり、ガラス張りなどの透視度（開放感）は防音に関係ありません。</p>
-        <div className="bg-red-50 p-3 rounded text-sm">
-          <p><strong>開放度:</strong> 入り口の広さ。広いと入りやすい（最寄品）、狭いと高級感/防音（買回品/宝飾）。</p>
-          <p><strong>透視度（開放感）:</strong> 中が見えるかどうか。見えると親しみやすい。</p>
-        </div>
-      </div>
-    )
+    answer: 1,
+    explanation: [
+      {
+        t: "note",
+        title: "ここが重要",
+        v: `　本問では店舗の出入り口の役割について問われています。
+　店舗の出入口は顧客を店舗の中に誘導する役割を果たす重要なものです。次のことに配慮して設計する必要があります。
+
+●開放度
+・店頭部の開け放たれた度合いのこと。（出入口がオープンになっていたり、幅が広い場合に開放度が高いという）
+・購買頻度が高い最寄品を扱う店は、一般的に入り口の幅を広く取り開放度を高くする。
+・宝飾品店などは、一般的に防音、防犯を考慮したり、高級なイメージを出すため開放度を低くする。
+
+●透視度（開放感）
+・店舗の外部から内部が見通せる割合のこと。
+・透視度が高いと親しみやすくなる効果がある。
+・透視度が低いと高級感を出す効果がある。
+
+　透視度は開放感とも呼ばれます。開放度と混同しないように注意しましょう。`,
+      },
+      {
+        t: "p",
+        v: `ア　○：
+　透視度とは、店舗の外部から内部が見通せる割合のことです。コンビニエンスストアは、外装のほとんどがガラスウィンドウなので、透視度が高くなっています。よって記述は適切です。
+
+イ　×：
+　開放感とは透視度の別の呼び名です。防音効果を高めるために「開放度」を低くすることは効果的です。しかし、「開放感（透視度）」の高い・低いは防音効果に影響を与えません。よって記述は不適切です。
+
+ウ　○：
+　開放度とは、店頭部の開け放たれた度合いのことです。一般的に入り口を狭くして、開放度を低くすることで高級感が増します。よって記述は適切です。
+
+エ　○：
+　外装がガラスウィンドウなどで作られた、透視度の高い美容室は、店内のカットの様子が外部からも見えるため、親しみが湧きやすくなる効果を期待できます。よって記述は適切です。`,
+      },
+    ],
   },
   {
     id: 9,
-    category: "売場レイアウト",
-    question: "売場レイアウトに関する記述として、最も適切なものはどれか。",
-    options: [
-      { id: 'ア', text: "客動線も従業員動線も出来るだけ長くなるように、売り場レイアウトを設計するのが望ましい。" },
-      { id: 'イ', text: "ワンウェイコントロールとは、客動線が長くなるように制御することである。" },
-      { id: 'ウ', text: "副通路とは、多くの顧客が通る通路のことをいい、店舗の隅々まで行きわたるように設計するのが望ましい。" },
-      { id: 'エ', text: "マグネットとは、売れ筋の商品や、話題の商品、特売品などを配置した、顧客を引き付ける売り場のことである。" },
+    no: 9,
+    title: "売場レイアウト",
+    src: SOURCE,
+    category: CAT_DESIGN,
+    question: "　売場レイアウトに関する記述として、最も適切なものはどれか。",
+    choices: [
+      "客動線も従業員動線も出来るだけ長くなるように、売り場レイアウトを設計するのが望ましい。",
+      "ワンウェイコントロールとは、客動線が長くなるように制御することである。",
+      "副通路とは、多くの顧客が通る通路のことをいい、店舗の隅々まで行きわたるように設計するのが望ましい。",
+      "マグネットとは、売れ筋の商品や、話題の商品、特売品などを配置した、顧客を引き付ける売り場のことである。",
     ],
-    correctAnswer: 'エ',
-    explanation: (
-      <div className="space-y-4">
-        <p>正解は <strong>エ</strong> です。</p>
-        <ul className="text-sm list-disc pl-5 space-y-1">
-          <li><strong>ア:</strong> 客動線は長く、従業員動線は短くするのが基本。</li>
-          <li><strong>イ:</strong> ワンウェイコントロールは、入口から出口まで「一方向に」流れるように制御すること。</li>
-          <li><strong>ウ:</strong> 記述は「主通路」の内容。副通路は主通路から枝分かれする通路。</li>
-          <li><strong>エ:</strong> 正しい。マグネット売場を工夫して配置し、客動線を長くする。</li>
-        </ul>
-      </div>
-    )
+    answer: 3,
+    explanation: [
+      {
+        t: "note",
+        title: "ここが重要",
+        v: `　本問では売場レイアウトに関する、いくつかのキーワードについて問われています。
+　売場レイアウトに関連する、キーワードは次のようになります。`,
+      },
+      { t: "fig", v: "layoutTable" },
+      {
+        t: "p",
+        v: `　実際のスーパーでは、通路や動線、商品配置などについて、さまざまな工夫をしています。買い物に出かけた時に、上記のキーワードを思い浮かべながら観察してみると、より理解が深まるでしょう。
+
+ア　×：
+　客動線は長く、従業員動線は短くするのが基本です。客動線は長いほど、顧客が商品を目にしたり触れたりできる機会が増え、売上の増加につながります。一方、従業員動線は商品補充などの作業経路ですから、できるだけ短く設計することで、作業が効率的に行えます。よって記述は不適切です。
+
+イ　×：
+　ワンウェイコントロールは、客動線を長く制御することではなく、お店の入口から出口まで一方向に流れるように制御することです。よって記述は不適切です。
+
+ウ　×：
+副通路は、主通路から枝分かれする幅が狭い通路のことです。よって記述は不適切です。
+
+エ　○：
+マグネットとは、顧客を引きつける売り場です。売れ筋の商品や話題の商品、季節性のある商品、特売品などを配置します。よって記述は適切です。`,
+      },
+    ],
   },
   {
     id: 10,
-    category: "ゾーニング",
-    question: "効果的な売場を作るための商品のゾーニングに関する記述として、最も不適切なものはどれか。",
-    options: [
-      { id: 'ア', text: "非計画購買性の高い商品は店の奥の方に配置し、計画購買性が高い商品については店頭近辺に配置する。" },
-      { id: 'イ', text: "陳列棚全体の視認性を高めるために、ストーリー性やカラー・コンディショニングなどに配慮して商品を配置する。" },
-      { id: 'ウ', text: "客動線を長くするために、マグネットを主通路の突当たりや、棚のエンドに配置する。" },
-      { id: 'エ', text: "関連購買を促進するために、関連購入の割合が高い商品を近接して配置する。" },
+    no: 10,
+    title: "ゾーニング",
+    src: SOURCE,
+    category: CAT_DESIGN,
+    question: "　効果的な売場を作るための商品のゾーニングに関する記述として、最も不適切なものはどれか。",
+    choices: [
+      "非計画購買性の高い商品は店の奥の方に配置し、計画購買性が高い商品については店頭近辺に配置する。",
+      "陳列棚全体の視認性を高めるために、ストーリー性やカラー・コンディショニングなどに配慮して商品を配置する。",
+      "客動線を長くするために、マグネットを主通路の突当たりや、棚のエンドに配置する。",
+      "関連購買を促進するために、関連購入の割合が高い商品を近接して配置する。",
     ],
-    correctAnswer: 'ア',
-    explanation: (
-      <div className="space-y-4">
-        <p>正解は <strong>ア</strong> です。</p>
-        <p><strong>ア</strong> は逆です。<strong>計画購買品（目的買い）</strong>は奥に配置して客を奥まで誘導し、<strong>非計画購買品（ついで買い）</strong>は店頭や動線上の目立つ場所に配置します。</p>
-      </div>
-    )
+    answer: 0,
+    explanation: [
+      {
+        t: "note",
+        title: "ここが重要",
+        v: `　本問では、効果的なゾーニングについて問われています。
+　ゾーニングは、商品のグループを売場に配置することです。ゾーニングを効果的に行うことで、顧客が商品を探しやすくし、顧客の購買意欲を高めることができます。また、これによって売上げを増やすことが期待できます。
+　効果的なゾーニングのポイントについては、次のような内容があります。
+
+●グルーピングの工夫
+　商品間のつながりを考えてグルーピングして商品を配置することで、関連購買を促進します。これは、ついで買いを促し、購入品を決めずに来店した顧客に対して購買を促す効果があるからです。
+
+●マグネット（顧客を引きつける売場）の利用
+　マグネットは、主通路を奥まで進んでもらうために通路の突当たりなどに配置したり、副通路に誘導するために棚のエンドに配置したりします。このように、マグネットの配置を工夫することで動線をコントロールすることができます。
+
+●商品価格帯への配慮
+　入り口に近い方に安い商品を配置し、奥に進むごとに徐々に価格の高い商品を配置します。これにより、心理的抵抗を和らげて、自然に奥に誘導することができます。
+
+●商品特性への配慮
+　計画購買性の高い、買回品については店の奥の方に配置します。計画購買品を店頭奥に配置することで、客動線が長くなり、他の商品と接する機会が増えるため追加購買が期待できます。また、非計画購買品は店頭に置くことでついで買いなどを期待できます。
+
+●購買頻度への配慮
+　購買頻度が高い商品を店頭の近くに配置します。これは、頻繁に購入する商品が、店の奥に置いてあると、顧客は不便さを感じるためです。また、購買頻度が低い商品は、じっくり比較検討することが多いため、店の奥に配置して商品説明をしながら販売するのが効果的です。
+
+●ストーリー性やカラ―・コンディショニングなどの配慮
+　ストーリー性やカラ―・コンディショニングを持たせることで、顧客の関心を高めることができます。
+
+　効果的なゾーニングを含む問題は過去に何度か出題されています。理由も含めて、しっかりと理解しましょう。`,
+      },
+      {
+        t: "p",
+        v: `ア　×：
+計画購買性が高い商品は目的買いされる商品です。よって、店頭ではなく店の奥に配置することで、顧客を店内奥まで誘導できます。一方、非計画購買性が高い商品はついで買いを誘発する商品です。店頭など顧客の目に付きやすい位置に配置することで、売上の増加が期待できます。よって記述は不適切です。
+
+イ　○：
+商品の配置に、スト―リー性やカラー・コンディショニングなどを持たせることで視認性が高まります。これにより、顧客の売場への関心が高まり、目的の商品を見つけやすくなります。よって記述は適切です。
+
+ウ　○：
+マグネットは顧客を引き付ける売り場です。主通路の突当たり(奥）に配置すれば、顧客がその売場まで誘導し、客動線は長くなります。また、エンドに配置すれば、エンドから副通路への誘導がしやすくなります。このようにマグネットの配置を工夫することで客動線を長くすることができます。よって記述は適切です。
+
+エ　○：
+関連する商品を近くに配置した方が、売上は増える可能性が高まります。ついで買いを促し、購入品を決めずに来店した顧客に対する購買を促す効果があるためです。スーパーなどで、鍋用コーナーを設け、関連する食材（野菜・肉・魚介類・ポン酢など）を近接して配置するのはそういった理由からです。よって記述は適切です。`,
+      },
+    ],
   },
   {
     id: 11,
-    category: "売場の什器",
-    question: "売場の什器に関する記述として、最も適切なものはどれか。",
-    options: [
-      { id: 'ア', text: "ステージとは、スーパーなどでよく見かけられる什器で、様々な商品が並べられるように複数の棚がついている。" },
-      { id: 'イ', text: "リーチインケースとは、スーパーなどでよく見かけられる什器で、アイスクリームなどがすぐに取り出せるように、ガラス扉がないタイプが多い。" },
-      { id: 'ウ', text: "ウォークインケースとは、コンビニエンスストアなどでよく見かけられる什器で、飲料などを後ろから補充できる。" },
-      { id: 'エ', text: "ショーケースとは、ブランド品の小売店などでよく見かけられる什器で、通行人を引きつけるように、通りに面した部分に商品を飾り付けることができる。" },
+    no: 11,
+    title: "売場の什器",
+    src: SOURCE,
+    category: CAT_DESIGN,
+    question: "　売場の什器に関する記述として、最も適切なものはどれか。",
+    choices: [
+      "ステージとは、スーパーなどでよく見かけられる什器で、様々な商品が並べられるように複数の棚がついている。",
+      "リーチインケースとは、スーパーなどでよく見かけられる什器で、アイスクリームなどがすぐに取り出せるように、ガラス扉がないタイプが多い。",
+      "ウォークインケースとは、コンビニエンスストアなどでよく見かけられる什器で、飲料などを後ろから補充できる。",
+      "ショーケースとは、ブランド品の小売店などでよく見かけられる什器で、通行人を引きつけるように、通りに面した部分に商品を飾り付けることができる。",
     ],
-    correctAnswer: 'ウ',
-    explanation: (
-      <div className="space-y-4">
-        <p>正解は <strong>ウ</strong> です。</p>
-        <ul className="text-sm list-disc pl-5 space-y-1">
-          <li><strong>ア:</strong> ステージは床より一段高い展示台。記述は「ゴンドラ（陳列台）」の内容。</li>
-          <li><strong>イ:</strong> リーチインケースはガラス扉が「ある」タイプ。</li>
-          <li><strong>ウ:</strong> 正しい。コンビニの飲料コーナーなど。</li>
-          <li><strong>エ:</strong> 記述は「ショーウィンドウ」の内容。ショーケースは店内のガラスケース。</li>
-        </ul>
-      </div>
-    )
+    answer: 2,
+    explanation: [
+      {
+        t: "note",
+        title: "ここが重要",
+        v: `　本問では、売場の什器について問われています。
+　売場の什器については、次のようなものがあります。`,
+      },
+      { t: "fig", v: "fixtureTable" },
+      {
+        t: "p",
+        v: `　什器は普段目にしているものですので、選択肢の記述の中に全ての種類の什器が含まれていれば、恐らく回答に迷うことはないでしょう。しかし、一部の種類の什器についてのみ問われた場合には、混同する方も多いと思います。各什器の内容については、きちんと押さえておきましょう。
+
+ア　×：
+　ステージとは、床より一段高いスペースを作り、そこに商品を陳列する什器です。選択肢の記述は、「陳列台」に関する内容です。よって記述は不適切です。
+
+イ　×：
+　リーチインケースは、商品をケースの前面から補充するタイプの冷凍・冷蔵庫で扉があるタイプがほとんどです。よって記述は不適切です。
+
+ウ　○：
+　ウォークインケースは、商品を後ろから補充するタイプの冷蔵庫です。これはコンビニエンスストアの飲料やビールなどの陳列でよく使用されています。よって記述は適切です。
+
+エ　×：
+　ショーケースは、商品が見やすいようにガラスなどで出来ているケースです。選択肢の記述は、「ショーウィンドウ」に関する内容です。よって記述は不適切です。`,
+      },
+    ],
   },
   {
     id: 12,
-    category: "照明の種類と方法",
-    question: "照明の種類や方法に関する記述として、最も不適切なものはどれか。",
-    options: [
-      { id: 'ア', text: "ベース照明とは、蛍光灯に代表されるもので、店舗全体を平均的に明るくするために付けられる照明である。" },
-      { id: 'イ', text: "半直接照明とは、壁や天井などに反射させた光の一部をカバーを通して下に漏らして、対象物を照らす方法である。" },
-      { id: 'ウ', text: "装飾照明とは、シャンデリアに代表されるように、明るさよりも装飾性を重視した照明である。" },
-      { id: 'エ', text: "間接照明とは、演出効果を高めるために、壁や天井などに反射させた光で、対象物を照らす方法である。" },
+    no: 12,
+    title: "照明の種類と方法",
+    src: SOURCE,
+    category: CAT_DESIGN,
+    question: "　照明の種類や方法に関する記述として、最も不適切なものはどれか。",
+    choices: [
+      "ベース照明とは、蛍光灯に代表されるもので、店舗全体を平均的に明るくするために付けられる照明である。",
+      "半直接照明とは、壁や天井などに反射させた光の一部をカバーを通して下に漏らして、対象物を照らす方法である。",
+      "装飾照明とは、シャンデリアに代表されるように、明るさよりも装飾性を重視した照明である。",
+      "間接照明とは、演出効果を高めるために、壁や天井などに反射させた光で、対象物を照らす方法である。",
     ],
-    correctAnswer: 'イ',
-    explanation: (
-      <div className="space-y-4">
-        <p>正解は <strong>イ</strong> です。</p>
-        <p><strong>イ</strong> は「半間接照明」の説明です。半直接照明は、主に対象を直接照らしつつ、一部の光を上に漏らして天井も少し明るくする方法です。</p>
-        <div className="grid grid-cols-2 gap-2 text-xs text-center">
-          <div className="border p-2 rounded">
-            <div className="font-bold">直接照明</div>
-            <div className="text-yellow-500">↓ (100%)</div>
-          </div>
-          <div className="border p-2 rounded">
-            <div className="font-bold">間接照明</div>
-            <div className="text-yellow-500">↑ (反射)</div>
-          </div>
-          <div className="border p-2 rounded bg-red-50">
-            <div className="font-bold text-red-600">半直接照明</div>
-            <div className="text-yellow-500">↓↓ (主) <br/> ↑ (従)</div>
-          </div>
-          <div className="border p-2 rounded bg-red-50">
-            <div className="font-bold text-red-600">半間接照明</div>
-            <div className="text-yellow-500">↑↑ (主) <br/> ↓ (従)</div>
-          </div>
-        </div>
-      </div>
-    )
+    answer: 1,
+    explanation: [
+      {
+        t: "note",
+        title: "ここが重要",
+        v: `　本問では、照明の種類や方法が問われています。
+　照明の種類や方法には次のようなものがあります。
+
+●照明の種類
+・ベース照明：全体を明るくする照明。
+・スポットライト（重点照明）：目立たせたい部分だけを明るくする照明。
+・装飾照明：明るさよりも装飾性を重視した照明（例：シャンデリアや、電飾、色付き照明）
+
+●照明の方法`,
+      },
+      { t: "fig", v: "lightingMethods" },
+      {
+        t: "p",
+        v: `・直接照明：光源から直接対象を照らす方法。途中に遮るものが無いため、照明効率は最も高くなるが、まぶしく感じることもある。
+・間接照明：光源から直接ではなく、壁や天井などに反射させた光で照らす方法。照明効率は下がるが、落ち着いた雰囲気になるため、演出上の効果が高くなる。
+・半直接照明：主に対象を直接照らすが、一部の光がカバーを通して上に漏れる方法。この方法では、天井が少し明るくなるため、ソフトな雰囲気を出すことが可能。
+・半間接照明：間接照明と同じように壁や天井などに反射させた光が中心だが、一部の光がカバーを通して下に漏れる方法です。この方法も、ソフトな雰囲気を出すために使用される。
+・拡散照明：全方位に光を拡散させる方法。拡散照明では全方位を明るくすることが可能
+
+　半直接照明と半間接照明については、混同しやすいので注意しましょう。
+
+ア　○：
+　ベース照明とは、対象とする空間全体を明るく保つための照明です。よって記述は適切です。
+
+イ　×：
+　半直接照明とは、主に対象物を直接照らし、カバーを通して一部の光を上に漏らす方法です。選択肢の記述は「半間接照明」に関する内容です。よって記述は不適切です。
+
+ウ　○：
+　装飾照明とは、空間や商品の雰囲気を演出するために、デザインされた照明で、代表的なものにシャンデリアがあります。よって記述は適切です。
+
+エ　○：
+　間接照明とは、対象物を直接照らすのではなく、一度壁や天井などに反射させた光で照らす方法です。よって記述は適切です。`,
+      },
+    ],
   },
   {
     id: 13,
-    category: "照明と色彩",
-    question: "照明と色彩に関する記述として、最も適切なものはどれか。",
-    options: [
-      { id: 'ア', text: "色温度とは、光源がもつ光の色を定量的に表したもので、単位にはアールエイ(Ra)が用いられる。" },
-      { id: 'イ', text: "光束とは、光の明るさの度合いを定量的に表したもので、単位にはルクス(lx)が用いられる。" },
-      { id: 'ウ', text: "照度とは、光により照らされる面の明るさを定量的に表したもので、単位にはルーメン(lm)が用いられる。" },
-      { id: 'エ', text: "色温度の値は、青白い光に比べて、赤い光の方が低くなる。" },
+    no: 13,
+    title: "照明と色彩",
+    src: SOURCE,
+    category: CAT_DESIGN,
+    question: "　照明と色彩に関する記述として、最も適切なものはどれか。",
+    choices: [
+      "色温度とは、光源がもつ光の色を定量的に表したもので、単位にはアールエイ(Ra)が用いられる。",
+      "光束とは、光の明るさの度合いを定量的に表したもので、単位にはルクス(lx)が用いられる。",
+      "照度とは、光により照らされる面の明るさを定量的に表したもので、単位にはルーメン(lm)が用いられる。",
+      "色温度の値は、青白い光に比べて、赤い光の方が低くなる。",
     ],
-    correctAnswer: 'エ',
-    explanation: (
-      <div className="space-y-4">
-        <p>正解は <strong>エ</strong> です。</p>
-        <p>色温度（ケルビン/K）は、低いと赤く（暖色）、高いと青白く（寒色）なります。</p>
-        <table className="w-full text-xs text-left border-collapse bg-white mt-2">
-          <tbody>
-            <tr className="border-b"><th className="p-2 bg-gray-100">光束 (lm)</th><td className="p-2">光源から出る光の量（記述イはルクスとなっているため誤り）。</td></tr>
-            <tr className="border-b"><th className="p-2 bg-gray-100">照度 (lx)</th><td className="p-2">照らされる面の明るさ（記述ウはルーメンとなっているため誤り）。</td></tr>
-            <tr className="border-b"><th className="p-2 bg-gray-100">色温度 (K)</th><td className="p-2">光の色味。Raは演色性（色の再現性）。</td></tr>
-          </tbody>
-        </table>
-      </div>
-    )
+    answer: 3,
+    explanation: [
+      {
+        t: "note",
+        title: "ここが重要",
+        v: `　本問では、照明と色彩の内容や単位について問われています。
+　照明の光の性質を表す名称と、その内容は次のようになります。`,
+      },
+      { t: "fig", v: "lightingColorTable" },
+      {
+        t: "p",
+        v: `　照明の光の性質を表す名称と単位の関係については、過去に出題されています。名称と単位の関係は混乱しやすいので、しっかりと押さえておきましょう。
+
+ア　×：
+　色温度に関する前半の記述は正しいですが、単位はケルビン（K)となります。なお、アールエイ(Ra)とは、「平均演色評価数」の単位で、この値が高い程、色を忠実に再現できます。よって記述は不適切です。
+
+イ　×：
+　光束に関する前半の記述は正しいですが、単位はルーメン（lm)となります。よって記述は不適切です。
+
+ウ　×：
+　照度に関する前半の記述は正しいですが、単位はルクス（lx)となります。よって記述は不適切です。
+
+エ　○：
+　ガスコンロの火の色を見るとわかりやすいと思います。青白い方が温度は高くなり、赤い方が温度は低くなります。よって記述は適切です。`,
+      },
+    ],
   },
   {
     id: 14,
-    category: "照明と平均評価数",
-    question: "照明の基礎用語の解説として、空欄①～④にあてはまる語句として最も適切なものの組み合わせを選べ。\n\n① 光源から出てくる光の量を示す単位\n② 光源からある方向に向かう光の強さを示す単位\n③ 色温度を示す単位\n④ ある物体を照らしたとき、その物体の色の見え方に及ぼす光源の性質",
-    options: [
-      { id: 'ア', text: "①：ルクス（Lx）　②：カンデラ（cd）　③：ルーメン（lm）　④：平均光色評価数" },
-      { id: 'イ', text: "①：カンデラ（cd）　②：ルーメン（lm）　③：ルクス（Lx）　④：平均光源評価数" },
-      { id: 'ウ', text: "①：ルーメン（lm）　②：カンデラ（cd）　③：ケルビン（k）　④：平均演色評価数" },
-      { id: 'エ', text: "①：ルーメン（lm）　②：ケルビン（k）　③：カンデラ（cd）　④：平均演色評価数" },
+    no: 14,
+    title: "照明と平均評価数",
+    src: SOURCE,
+    category: CAT_DESIGN,
+    question: "　照明の基礎用語の解説として、空欄①～④にあてはまる語句として最も適切なものの組み合わせを下記の解答群から選べ。",
+    problemFig: "lightingBlankTable",
+    choices: [
+      "①：ルクス（Lx）　②：カンデラ（cd）　③：ルーメン（lm）　④：平均光色評価数",
+      "①：カンデラ（cd）　②：ルーメン（lm）　③：ルクス（Lx）　④：平均光源評価数",
+      "①：ルーメン（lm）　②：カンデラ（cd）　③：ケルビン（k）　④：平均演色評価数",
+      "①：ルーメン（lm）　②：ケルビン（k）　③：カンデラ（cd）　④：平均演色評価数",
     ],
-    correctAnswer: 'ウ',
-    explanation: (
-      <div className="space-y-4">
-        <p>正解は <strong>ウ</strong> です。</p>
-        <ul className="text-sm list-disc pl-5">
-          <li><strong>① 光束:</strong> ルーメン (lm)</li>
-          <li><strong>② 光度:</strong> カンデラ (cd)</li>
-          <li><strong>③ 色温度:</strong> ケルビン (K)</li>
-          <li><strong>④ 演色性:</strong> 平均演色評価数 (Ra)</li>
-        </ul>
-      </div>
-    )
+    answer: 2,
+    explanation: [
+      {
+        t: "note",
+        title: "ここが重要",
+        v: `　本問では照明の単位についての知識を問われています。基本的な知識ですが、普段から親しんでいなければ正解することは難しいでしょう。この問題を利用して覚えるようにしてください。`,
+      },
+      { t: "fig", v: "lightingUnitsTable" },
+      {
+        t: "p",
+        v: `上記のように　①：ルーメン（lm）　②：カンデラ（cd）　③：ケルビン（k）　④：平均演色評価数となりますので、ウが正解になります。`,
+      },
+    ],
   },
   {
     id: 15,
-    category: "まちづくり3法 1",
-    question: "「まちづくり3法」に関する記述として、最も不適切なものはどれか。",
-    options: [
-      { id: 'ア', text: "まちづくり3法とは、「都市計画法」、「大規模小売店舗立地法」「中心市街地活性化法」の3つを指す。" },
-      { id: 'イ', text: "都市計画法では、床面積が1万平方メートルを超える大規模集客施設の建設を「商業地域」「近隣商業地域」「準工業地域」の3地域に限定している。" },
-      { id: 'ウ', text: "都市計画法において、都市計画区域外で乱開発が懸念される、準都市計画区域の指定は、原則として市町村が行う。" },
-      { id: 'エ', text: "都市計画法における、市街化区域と市街化調整区域を区分することを、線引きと呼ぶ。" },
+    no: 15,
+    title: "まちづくり3法 1",
+    src: SOURCE,
+    category: CAT_LOC,
+    question: "　「まちづくり3法」に関する記述として、最も不適切なものはどれか。",
+    choices: [
+      "まちづくり3法とは、「都市計画法」、「大規模小売店舗立地法」「中心市街地活性化法」の3つを指す。",
+      "都市計画法では、床面積が1万平方メートルを超える大規模集客施設の建設を「商業地域」「近隣商業地域」「準工業地域」の3地域に限定している。",
+      "都市計画法において、都市計画区域外で乱開発が懸念される、準都市計画区域の指定は、原則として市町村が行う。",
+      "都市計画法における、市街化区域と市街化調整区域を区分することを、線引きと呼ぶ。",
     ],
-    correctAnswer: 'ウ',
-    explanation: (
-      <div className="space-y-4">
-        <p>正解は <strong>ウ</strong> です。</p>
-        <p><strong>ウ</strong> は不適切です。準都市計画区域の指定は、原則として<strong>都道府県</strong>が行います。</p>
-        <div className="bg-blue-50 p-2 rounded text-sm">
-          <strong>2006年改正ポイント:</strong> 1万㎡超の大規模施設の建設は「商業」「近隣商業」「準工業」の3地域に限定（原則禁止）。
-        </div>
-      </div>
-    )
+    answer: 2,
+    explanation: [
+      {
+        t: "note",
+        title: "ここが重要",
+        v: `　本問では、まちづくり3法に含まれる法律と、その内の一つ「都市計画法」、について問われています。
+　まちづくり3法は、中心市街地の空洞化を食い止め、コンパクトでにぎわいのあるまちづくりを推進するために制定されており、内容は次のようになっています。
+
+●まちづくり3法
+　「都市計画法」、「大規模小売店舗立地法（略して大店立地法）」、「中心市街地活性化法」の3つを指す
+
+●都市計画法
+・目的：都市周辺での無秩序な開発を防ぎ、計画的な都市計画を図るための法律。
+・区域の指定：次の図のようになっている。`,
+      },
+      { t: "fig", v: "cityPlanDiagram" },
+      {
+        t: "p",
+        v: `・2006年の改正ポイント
+　①都市計画区域や準都市計画区域内での、床面積が1万平方メートルを超える大規模集客施設の建設は原則禁止（以前は、制限のみ）。ただし、一定の手続きを行う事で、「商業地域」、「近隣商業地域」、「準工業地域」の3つの用途地域での建設が可能。
+　②準都市計画区域の指定は「都道府県」が行う（以前は、「市町村」）
+　③社会福祉施設や医療施設、学校、国や都道府県が行う開発行為なども開発許可が必要（以前は、開発許可が不要）
+
+　都市計画法における区域の指定は混乱しやすいと思われますが、上の図を用いて、各区域の名称と関係をしっかりと理解しましょう。また、区域の指定は都道府県が行う点も押さえておきましょう。
+
+ア　○：
+　まちづくり3法は、選択肢の記述にある3つの法律のことを指します。よって記述は適切です。
+
+イ　○：
+　都市計画区域や準都市計画区域内における、床面積が1万平方メートルを超える大規模集客施設の建設については「原則禁止」となっており、建設が制限されています。ただし、一定の手続きを行うことで、「商業地域」、「近隣商業地域」、「準工業地域」の3地域に限定して建設が可能です。よって記述は適切です。
+
+ウ　×：
+　都市計画法では、都市計画区域、準都市計画区域共に、原則として「市町村」ではなく、「都道府県」がその区域を指定します。よって記述は不適切です。
+
+エ　○：
+　線引きとは、選択肢の記述の通り、市街化区域と、市街化調整区域を、区分することです。よって記述は適切です。`,
+      },
+    ],
   },
   {
     id: 16,
-    category: "まちづくり3法 2",
-    question: "「まちづくり3法」に関する記述として、最も適切なものはどれか。",
-    options: [
-      { id: 'ア', text: "中心市街地活性化法では、各市町村が基本計画を作成し、内閣総理大臣がそれを認定することで、国による各種の支援措置を市町村等が受けられる。" },
-      { id: 'イ', text: "大規模小売店舗立地法の規制対象は、店舗面積が1,000平方メートルを超える店舗を持つ、全ての小売業である。" },
-      { id: 'ウ', text: "中心市街地活性化法では、各都道府県が中心市街地活性化の基本方針を作成し、各市町村が、その基本方針に基づき基本計画を作成する。" },
-      { id: 'エ', text: "大規模小売店舗立地法の規制対象となる店舗は、出店する市町村の住民への説明会の開催が義務付けられている。" },
+    no: 16,
+    title: "まちづくり3法 2",
+    src: SOURCE,
+    category: CAT_LOC,
+    question: "　「まちづくり3法」に関する記述として、最も適切なものはどれか。",
+    choices: [
+      "中心市街地活性化法では、各市町村が基本計画を作成し、内閣総理大臣がそれを認定することで、国による各種の支援措置を市町村等が受けられる。",
+      "大規模小売店舗立地法の規制対象は、店舗面積が1,000平方メートルを超える店舗を持つ、全ての小売業である。",
+      "中心市街地活性化法では、各都道府県が中心市街地活性化の基本方針を作成し、各市町村が、その基本方針に基づき基本計画を作成する。",
+      "大規模小売店舗立地法の規制対象となる店舗は、出店する市町村の住民への説明会の開催が義務付けられている。",
     ],
-    correctAnswer: 'ア',
-    explanation: (
-      <div className="space-y-4">
-        <p>正解は <strong>ア</strong> です。</p>
-        <ul className="text-sm list-disc pl-5 space-y-1">
-          <li><strong>ア:</strong> 適切。市町村が計画し、内閣総理大臣が認定します。</li>
-          <li><strong>イ:</strong> 飲食店を除く小売業が対象です。</li>
-          <li><strong>ウ:</strong> 基本方針を作成するのは「国」です。</li>
-          <li><strong>エ:</strong> 「出店地域住民」への説明会です（市町村全域ではない）。</li>
-        </ul>
-      </div>
-    )
+    answer: 0,
+    explanation: [
+      {
+        t: "note",
+        title: "ここが重要",
+        v: `　本問では、まちづくり3法の中の、大規模小売店舗立地法と、中心市街地活性化法について問われています。
+　2つの法律の内容は次の通りです。
+
+●大規模小売店舗立地法（大店立地法）
+・目的：大規模小売店の出店の際に、周辺地域の生活環境の保持をするための法律。
+・対象店舗：店舗面積が1,000平方メートルを超える店舗で、飲食店を除く小売業。
+・要求内容：対象となる店舗に対しては、「渋滞や駐車･駐輪」「騒音」「廃棄物」「街並みづくりなど」への配慮が求められる。
+・義務内容：対象となる店舗に対しては、地域住民への説明会の開催が義務となっている。
+
+●中心市街地活性化法
+・目的：中心市街地を活性化するための法律。
+・基本的な仕組み
+　①国が、中心市街地活性化の基本方針を作成。
+　②各市町村が、①の基本方針を基に、中心市街地を定めて基本計画を作成。
+　③市町村や民間業者が、②の基本計画を基に、市街地の整備や商業の活性化などの事業を推進。
+　④国による、各種の支援措置が受けられる。
+・ポイント
+　①中心市街地ごとに、（商工会や商工会議所、市街地の整備を行う事業者や地権者などが参加した）中心市街地活性化協議会の設置が必要。（以前は、TMO（タウンマネジメント機関）制度）
+　②国による支援措置の選択と集中。認定をする際には市町村が基本計画を作成し、内閣総理大臣の認定。（以前は、バラマキに近い支援）
+
+　大規模小売店舗立地法については、過去に多く出題されています。規制対象となる店舗の条件や、要求事項、義務事項については、しっかりと押さえておきましょう。`,
+      },
+      {
+        t: "p",
+        v: `ア　○：
+　各市町村が作成した基本計画を認定するのは、内閣総理大臣になります。よって記述は適切です。
+
+イ　×：
+　規制の対象になるのは、店舗面積が1,000平方メートルを超える店舗のうち、「飲食店を除く小売業」となります。よって記述は不適切です。
+
+ウ　×：
+　基本計画を各市町村が作成する、選択肢の記述は正しいですが、基本方針を作成するのは、「各都道府県」ではなく、「国」になります。よって記述は不適切です。
+
+エ　×：
+　規制対象となる店舗が出店する際に説明会の実施を義務付けられているのは、「市町村住民」に対してではなく、「出店地域住民への説明」です。よって記述は不適切です。`,
+      },
+    ],
   },
   {
     id: 17,
-    category: "まちづくり3法 3",
-    question: "都市計画法に関する記述として、最も不適切なものはどれか。",
-    options: [
-      { id: 'ア', text: "都市計画法の「第一種低層住居専用地域」に定められた用途地域において、住居を兼ねていれば、床面積が50平方メートルまでの一定条件の店舗は建設が可能である。" },
-      { id: 'イ', text: "市街化区域とは、都市計画区域のうち、すでに市街地になっている地域や今後計画的に市街化する地域のことである。" },
-      { id: 'ウ', text: "準都市計画区域とは、都市計画区域のうち、乱開発が懸念される地域を都道府県が指定した地域のことである。" },
-      { id: 'エ', text: "「準工業地域」では、床面積10,000平方メートルを超える規模の商業施設の出店が可能である。" },
+    no: 17,
+    title: "まちづくり3法 3",
+    src: SOURCE,
+    category: CAT_LOC,
+    question: "　都市計画法に関する記述として、最も不適切なものはどれか。",
+    choices: [
+      "都市計画法の「第一種低層住居専用地域」に定められた用途地域において、住居を兼ねていれば、床面積が50平方メートルまでの一定条件の店舗は建設が可能である。",
+      "市街化区域とは、都市計画区域のうち、すでに市街地になっている地域や今後計画的に市街化する地域のことである。",
+      "準都市計画区域とは、都市計画区域のうち、乱開発が懸念される地域を都道府県が指定した地域のことである。",
+      "「準工業地域」では、床面積10,000平方メートルを超える規模の商業施設の出店が可能である。",
     ],
-    correctAnswer: 'ウ',
-    explanation: (
-      <div className="space-y-4">
-        <p>正解は <strong>ウ</strong> です。</p>
-        <p><strong>ウ</strong> は不適切です。準都市計画区域は「都市計画区域<strong>外</strong>」で、乱開発が懸念される地域を都道府県が指定したものです。</p>
-      </div>
-    )
+    answer: 2,
+    explanation: [
+      {
+        t: "note",
+        title: "ここが重要",
+        v: `　本問では、都市計画法について問われています。
+　都市計画法では、住居・商業・工業の3つを大枠として、13種類の用途地域を定めて、それぞれについて用途の制限や規制を設けています。代表的な規制としては次のようなものがあります。
+
+①第一種低層住居専用地域における規制
+床面積の合計が50平方メートルまでの住居を兼ねた一定条件の店舗や、小規模な公共施設、小中学校、診療所などを建てることができるが、住居を兼ねていない場合は、床面積に関わらず建設が出来ない。なお、一定条件の店舗としては、床面積が建物の1/2未満で、日用品を主に扱う店舗、食堂、喫茶店、理髪店等がある。
+
+②大規模集客施設の立地規制
+床面積10,000平方メートルを超える規模の商業施設は、「商業地域」、「近隣商業地域」、「準工業地域」の3地域に建設が限定されている。なお、一部の地域では、条例により準工業地域への出店を禁止している。
+
+　都市計画法の用途地域は過去に何度か出題されている分野です。特に、「第一種低層住居専用地域」で建設が出来ない店舗の条件と、「近隣商業地域」「商業地域」「準工業地域」の3地域では10,000平方メートルを超える商業施設の建設が可能な点を、本問で押さえておきましょう。`,
+      },
+      {
+        t: "p",
+        v: `ア　○：
+　「第一種低層住居専用地域」は最も厳しい規制が設けられている用途地域です。原則は店舗の建設が出来ませんが、床面積の合計が50平方メートルまでの住居を兼ねた一定条件の店舗であれば建設が可能です。よって記述は適切です。
+
+イ　○：
+　市街化区域とは、都市計画区域のうち、すでに市街地になっている地域や、今後計画的に市街化する地域を対象としています。よって記述は適切です。
+
+ウ　×：
+　準都市計画区域とは、都市計画区域以外で、都道府県が指定した乱開発が懸念される地域を対象としています。よって、記述は不適切です。
+
+エ　○：
+　床面積10,000平方メートルを超える規模の商業施設（大規模集客施設）の出店が可能なのは、「商業地域」、「近隣商業地域」、「準工業地域」の3つの用途地域のみです。これらの用途地域では、一定の手続きを行う事で、大規模集客施設を出店することが可能です。よって記述は適切です。`,
+      },
+    ],
   },
   {
     id: 18,
-    category: "建築基準法",
-    question: "建築基準法の中で用いられる、次の用語の組合せの正誤として、最も適切なものを、下記の解答群から選べ。\n\nＡ　敷地面積　－　敷地の水平投影面積\nＢ　床面積　－　建築物の各階の床面積の合計\nＣ　容積率　－　敷地面積に対する建築面積の割合",
-    options: [
-      { id: 'ア', text: "Ａ：誤　Ｂ：誤　Ｃ：誤" },
-      { id: 'イ', text: "Ａ：正　Ｂ：誤　Ｃ：誤" },
-      { id: 'ウ', text: "Ａ：正　Ｂ：誤　Ｃ：正" },
-      { id: 'エ', text: "Ａ：誤　Ｂ：誤　Ｃ：正" },
+    no: 18,
+    title: "建築基準法",
+    src: SOURCE,
+    category: CAT_LOC,
+    question: `　建築基準法の中で用いられる、次の用語の組合せの正誤として、最も適切なものを、下記の解答群から選べ。
+
+Ａ　敷地面積　－　敷地の水平投影面積
+Ｂ　床面積　－　建築物の各階の床面積の合計
+Ｃ　容積率　－　敷地面積に対する建築面積の割合`,
+    choices: [
+      "Ａ：誤　Ｂ：誤　Ｃ：誤",
+      "Ａ：正　Ｂ：誤　Ｃ：誤",
+      "Ａ：正　Ｂ：誤　Ｃ：正",
+      "Ａ：誤　Ｂ：誤　Ｃ：正",
+      "Ａ：正　Ｂ：正　Ｃ：正",
     ],
-    correctAnswer: 'イ',
-    explanation: (
-      <div className="space-y-4">
-        <p>正解は <strong>イ</strong> です。</p>
-        <ul className="text-sm list-disc pl-5">
-          <li><strong>A: 正</strong> (敷地面積は水平投影面積)</li>
-          <li><strong>B: 誤</strong> (各階の床面積の合計は「延べ面積」。床面積は各階ごとの面積)</li>
-          <li><strong>C: 誤</strong> (敷地面積に対する建築面積の割合は「建ぺい率」。容積率は延べ面積の割合)</li>
-        </ul>
-      </div>
-    )
-  }
+    answer: 1,
+    explanation: [
+      {
+        t: "note",
+        title: "ここが重要",
+        v: `　本問では、建築基準法で用いられる用語について問われています。
+　基本的な用語は次の通りです。
+
+●敷地面積：敷地の水平投影面積。
+　※1 敷地：建築物のある土地。
+　※2 水平投影面積：真上から見たときの面積。
+●建築面積：建築物の水平投影面積。
+●床面積：各階の床の水平投影面積。
+●延べ面積：建築物の各階の床面積の合計。
+●建ぺい率：敷地面積に対する建築面積の割合。
+　建ぺい率 ＝ 建築面積 ÷ 敷地面積
+●容積率は、敷地面積に対する延べ面積の割合。
+　容積率 ＝ 延べ面積 ÷ 敷地面積
+
+　なお、建築基準法では、地域によって建ぺい率や容積率の上限が定められています。
+　建築基準法に関しては過去に何度か出題されています。問題の傾向としては、関連する法律の詳細内容を問われる場合が多く、その全てを暗記するのは難しいと思われます。このため、建築基準法に関しては、基本的な用語をしっかりと押さえておきましょう。`,
+      },
+      {
+        t: "p",
+        v: `Ａ：正
+　敷地面積とは、選択肢の記述の通り 敷地(建築物のある土地)の水平投影面積(真上から見た面積)のことです。よって記述は適切です。
+
+Ｂ：誤
+　床面積とは、各階の水平投影面積のことです。なお、吹き抜けなど床のない部分は面積に含まれません。選択肢の記述は「延べ面積」に関する内容です。よって記述は不適切です。
+
+Ｃ：誤
+　容積率とは、敷地面積に対する延べ面積の割合です。選択肢の記述は「建ぺい率」に関する内容です。よって記述は不適切です。
+
+以上より、Ａ：正、Ｂ：誤、Ｃ：誤となり、選択肢イが正解です。`,
+      },
+    ],
+  },
 ];
 
-// ============================================================================
-// コンポーネント
-// ============================================================================
+const TOTAL = QUESTIONS.length;
 
+// ===================================================================
+// LocalStorageフォールバック（通信不能でもクラッシュさせない）
+// ===================================================================
+const localKey = (uid) => `${APP_ID}::${uid}`;
+const loadLocal = (uid) => {
+  try {
+    const raw = localStorage.getItem(localKey(uid));
+    if (!raw) return null;
+    return JSON.parse(raw);
+  } catch (e) {
+    console.error("[Local] 読み込み失敗:", e);
+    return null;
+  }
+};
+const saveLocal = (uid, data) => {
+  try {
+    const prev = loadLocal(uid) || {};
+    localStorage.setItem(localKey(uid), JSON.stringify({ ...prev, ...data }));
+  } catch (e) {
+    console.error("[Local] 保存失敗:", e);
+  }
+};
+
+const MODE_LABEL = {
+  all: "すべての問題",
+  wrong: "前回不正解の問題のみ",
+  review: "要復習の問題のみ",
+};
+
+// ===================================================================
+// 解説ブロックの描画
+// ===================================================================
+const ExplanationBlocks = ({ blocks }) => (
+  <div className="space-y-1">
+    {(blocks || []).map((b, i) => {
+      if (b.t === "fig") {
+        return <div key={i}>{renderFig(b.v)}</div>;
+      }
+      if (b.t === "note") {
+        return <NoteBox key={i} title={b.title} body={b.v} />;
+      }
+      return (
+        <p
+          key={i}
+          className="whitespace-pre-wrap text-sm leading-relaxed text-slate-200"
+        >
+          {b.v}
+        </p>
+      );
+    })}
+  </div>
+);
+
+// ===================================================================
+// メインアプリ
+// ===================================================================
 export default function App() {
-  const [gameState, setGameState] = useState('start'); // start, quiz, result, history
-  const [quizMode, setQuizMode] = useState('all'); // all, wrong, review
-  const [currentQuestionIndex, setCurrentQuestionIndex] = useState(0);
-  const [selectedAnswer, setSelectedAnswer] = useState(null);
-  const [showExplanation, setShowExplanation] = useState(false);
-  const [userAnswers, setUserAnswers] = useState([]); // { questionId, isCorrect, userAnswer }
-  const [history, setHistory] = useState([]);
-  const [reviewItems, setReviewItems] = useState(new Set());
-  
-  // フィルタリングされた問題リスト
-  const [activeQuestions, setActiveQuestions] = useState([]);
+  const [authReady, setAuthReady] = useState(false); // 匿名認証の通信完了
+  const [isAuthenticated, setIsAuthenticated] = useState(false); // 合言葉ログイン完了
+  const [dataLoaded, setDataLoaded] = useState(false); // 初回データ取得完了
+  const [passphrase, setPassphrase] = useState("");
+  const [loginError, setLoginError] = useState("");
+  const [userId, setUserId] = useState("");
 
-  // 初期化とローカルストレージ読み込み
+  // 学習データ
+  const [history, setHistory] = useState({}); // { [qid]: {result, reviewed, lastAnsweredAt} }
+  const [progressIndex, setProgressIndex] = useState(0);
+  const [progressMode, setProgressMode] = useState("all");
+
+  // 画面制御
+  const [screen, setScreen] = useState("dashboard"); // dashboard | quiz
+  const [mode, setMode] = useState("all"); // all | wrong | review
+  const [quizList, setQuizList] = useState([]);
+  const [currentIndex, setCurrentIndex] = useState(0);
+  const [selected, setSelected] = useState(null);
+  const [showExp, setShowExp] = useState(false);
+
+  // 途中再開モーダル
+  const [showResumeModal, setShowResumeModal] = useState(false);
+  const [pendingProgress, setPendingProgress] = useState(null);
+
+  // ---- ガードレール用 Ref ----
+  const screenRef = useRef(screen);
   useEffect(() => {
+    screenRef.current = screen;
+  }, [screen]);
+
+  const isFirstLoad = useRef(true);
+  useEffect(() => {
+    isFirstLoad.current = true; // ユーザーが変わったら初回ロード扱いに戻す
+  }, [userId]);
+
+  // -----------------------------------------------------------------
+  // 起動時：Firebase匿名認証（通信できる状態にするだけ。ログイン完了ではない）
+  // -----------------------------------------------------------------
+  useEffect(() => {
+    let mounted = true;
+    const doAuth = async () => {
+      if (!auth) {
+        console.error("[Auth] Firebase未初期化。ローカルモードで続行します");
+        if (mounted) setAuthReady(true);
+        return;
+      }
+      try {
+        await signInAnonymously(auth);
+        console.log("[Auth] 匿名認証に成功（通信可能状態。まだ合言葉ログインは未完了）");
+      } catch (e) {
+        console.error("[Auth] 匿名認証に失敗。ローカルモードで続行:", e);
+      } finally {
+        if (mounted) setAuthReady(true);
+      }
+    };
+    doAuth();
+    return () => {
+      mounted = false;
+    };
+  }, []);
+
+  // -----------------------------------------------------------------
+  // データ保存（Firestore + LocalStorage 二重化。防衛的）
+  // -----------------------------------------------------------------
+  const persist = useCallback(async (uid, data) => {
+    if (!uid) return;
+    saveLocal(uid, data);
+    if (!db) return;
     try {
-      console.log('App mounted, loading data...');
-      const savedHistory = localStorage.getItem('quizHistory');
-      const savedReview = localStorage.getItem('reviewItems');
-      
-      if (savedHistory) {
-        setHistory(JSON.parse(savedHistory));
-      }
-      
-      if (savedReview) {
-        setReviewItems(new Set(JSON.parse(savedReview)));
-      }
-    } catch (error) {
-      console.error('Failed to load from localStorage', error);
-      setHistory([]);
-      setReviewItems(new Set());
+      const ref = doc(db, APP_ID, uid);
+      await setDoc(ref, data, { merge: true });
+      console.log("[Save] Firestoreへ保存しました", data);
+    } catch (e) {
+      console.error("[Save] Firestore保存に失敗（ローカルには保存済み）:", e);
     }
   }, []);
 
-  // レビューリストの保存
-  const toggleReviewItem = (id) => {
-    const newSet = new Set(reviewItems);
-    if (newSet.has(id)) {
-      newSet.delete(id);
-    } else {
-      newSet.add(id);
+  // -----------------------------------------------------------------
+  // 合言葉ログイン：userIdをセットして onSnapshot 購読を開始
+  // （isAuthenticated は「履歴フェッチが完了する」のを待たずにここで true にするが、
+  //   dataLoaded が false の間はローディングのみ描画するため、ダッシュボードは出ない）
+  // -----------------------------------------------------------------
+  const handleLogin = (e) => {
+    e?.preventDefault?.();
+    const key = passphrase.trim();
+    if (!key) {
+      setLoginError("合言葉を入力してください。");
+      return;
     }
-    setReviewItems(newSet);
-    localStorage.setItem('reviewItems', JSON.stringify([...newSet]));
-    console.log('Review items updated:', [...newSet]);
+    setLoginError("");
+    console.log("[Login] 合言葉で接続を開始:", key);
+    setDataLoaded(false);
+    isFirstLoad.current = true;
+    setScreen("dashboard");
+    setUserId(key);
+    setIsAuthenticated(true);
   };
 
-  // クイズ開始処理
-  const startQuiz = (mode) => {
-    let questionsToAsk = [];
-    
-    if (mode === 'all') {
-      questionsToAsk = [...QUIZ_DATA];
-    } else if (mode === 'wrong') {
-      // 過去に間違えたことがある問題
-      const wrongIds = new Set();
-      history.forEach(session => {
-        session.answers.forEach(ans => {
-          if (!ans.isCorrect) wrongIds.add(ans.questionId);
-        });
-      });
-      questionsToAsk = QUIZ_DATA.filter(q => wrongIds.has(q.id));
-    } else if (mode === 'review') {
-      questionsToAsk = QUIZ_DATA.filter(q => reviewItems.has(q.id));
-    }
+  // -----------------------------------------------------------------
+  // Firestore リアルタイム購読（screenRef + isFirstLoad ガード）
+  // -----------------------------------------------------------------
+  useEffect(() => {
+    if (!isAuthenticated || !userId) return;
 
-    if (questionsToAsk.length === 0) {
-      alert("該当する問題がありません。");
+    const applyResumeOrSync = (parsed) => {
+      // 【重要ガード】初回ロード かつ ダッシュボード表示中のときだけ再開モーダルをトリガー
+      if (isFirstLoad.current && screenRef.current === "dashboard") {
+        isFirstLoad.current = false;
+        setHistory(parsed.history || {});
+        setProgressIndex(parsed.progressIndex || 0);
+        setProgressMode(parsed.progressMode || "all");
+        setDataLoaded(true);
+        if ((parsed.progressIndex || 0) > 0) {
+          console.log("[Resume] 途中再開モーダルを表示:", parsed);
+          setPendingProgress(parsed);
+          setShowResumeModal(true);
+        }
+        return;
+      }
+      // クイズ解答中などは、モーダルを出さずに進捗のみ静かに同期（割り込み防止）
+      setHistory(parsed.history || {});
+      setProgressIndex(parsed.progressIndex || 0);
+      setProgressMode(parsed.progressMode || "all");
+      setDataLoaded(true);
+    };
+
+    // Firebase未初期化時：LocalStorageから復元
+    if (!db) {
+      const local = loadLocal(userId) || {};
+      console.log("[Load] ローカルから復元:", local);
+      applyResumeOrSync({
+        history: local.history || {},
+        progressIndex: Number(local.progressIndex || 0),
+        progressMode: local.progressMode || "all",
+      });
       return;
     }
 
-    console.log(`Starting quiz in ${mode} mode with ${questionsToAsk.length} questions.`);
-    setQuizMode(mode);
-    setActiveQuestions(questionsToAsk);
-    setCurrentQuestionIndex(0);
-    setUserAnswers([]);
-    setSelectedAnswer(null);
-    setShowExplanation(false);
-    setGameState('quiz');
-  };
+    const ref = doc(db, APP_ID, userId);
+    const unsubscribe = onSnapshot(
+      ref,
+      (snapshot) => {
+        if (snapshot.exists()) {
+          const d = snapshot.data() || {};
+          const parsed = {
+            history: d?.history || {},
+            progressIndex: Number(d?.progressIndex || 0),
+            progressMode: d?.progressMode || "all",
+          };
+          console.log("[Snapshot] データ受信:", parsed);
+          applyResumeOrSync(parsed);
+        } else {
+          // 新規ユーザー：初期ドキュメントを作成
+          console.log("[Snapshot] 新規ユーザー。初期データを作成します");
+          setDoc(ref, {
+            history: {},
+            progressIndex: 0,
+            progressMode: "all",
+            createdAt: new Date().toISOString(),
+          }).catch((err) => console.error("[Snapshot] 初期作成失敗:", err));
+          applyResumeOrSync({ history: {}, progressIndex: 0, progressMode: "all" });
+        }
+      },
+      (err) => {
+        // 通信エラー：ローカルへフォールバックしてクラッシュ回避
+        console.error("[Snapshot] 購読エラー。ローカルへフォールバック:", err);
+        const local = loadLocal(userId) || {};
+        applyResumeOrSync({
+          history: local.history || {},
+          progressIndex: Number(local.progressIndex || 0),
+          progressMode: local.progressMode || "all",
+        });
+      }
+    );
+    return () => unsubscribe();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isAuthenticated, userId]);
 
-  // 回答処理
-  const handleAnswer = (optionId) => {
-    if (showExplanation) return;
-    setSelectedAnswer(optionId);
-  };
+  // -----------------------------------------------------------------
+  // モードに応じた問題リストを構築
+  // -----------------------------------------------------------------
+  const buildList = useCallback(
+    (m) => {
+      if (m === "wrong") {
+        return QUESTIONS.filter((q) => history?.[q?.id]?.result === "wrong");
+      }
+      if (m === "review") {
+        return QUESTIONS.filter((q) => history?.[q?.id]?.reviewed === true);
+      }
+      return [...QUESTIONS];
+    },
+    [history]
+  );
 
-  // 判定と解説表示
-  const checkAnswer = () => {
-    const currentQ = activeQuestions[currentQuestionIndex];
-    const isCorrect = selectedAnswer === currentQ.correctAnswer;
-    
-    const newAnswer = {
-      questionId: currentQ.id,
-      isCorrect,
-      userAnswer: selectedAnswer
-    };
-    
-    setUserAnswers([...userAnswers, newAnswer]);
-    setShowExplanation(true);
-  };
-
-  // 次の問題へ
-  const nextQuestion = () => {
-    if (currentQuestionIndex < activeQuestions.length - 1) {
-      setCurrentQuestionIndex(prev => prev + 1);
-      setSelectedAnswer(null);
-      setShowExplanation(false);
-    } else {
-      finishQuiz();
+  // 出題開始
+  const startQuiz = (m, startIndex = 0) => {
+    const list = buildList(m);
+    if (!list || list.length === 0) {
+      console.log("[Quiz] 対象問題が0件のため開始しません:", m);
+      alert("対象となる問題がありません。");
+      return;
     }
+    const safeIndex = Math.min(Math.max(startIndex, 0), list.length - 1);
+    console.log("[Quiz] 出題モード切替:", m, "／ 開始インデックス:", safeIndex);
+    setMode(m);
+    setQuizList(list);
+    setCurrentIndex(safeIndex);
+    setSelected(null);
+    setShowExp(false);
+    setScreen("quiz");
+    setProgressMode(m);
+    setProgressIndex(safeIndex);
+    persist(userId, { progressMode: m, progressIndex: safeIndex });
   };
 
-  // クイズ終了処理
-  const finishQuiz = () => {
-    const score = userAnswers.filter(a => a.isCorrect).length;
-    const newHistoryItem = {
-      date: new Date().toISOString(),
-      mode: quizMode,
-      score,
-      total: activeQuestions.length,
-      answers: userAnswers
+  // 続きから再開
+  const resumeQuiz = () => {
+    const p = pendingProgress || { progressMode, progressIndex };
+    console.log("[Resume] 続きから再開:", p);
+    setShowResumeModal(false);
+    startQuiz(p.progressMode || "all", p.progressIndex || 0);
+  };
+
+  // 最初から
+  const restartFromBeginning = () => {
+    console.log("[Resume] 最初から開始。progressIndexをリセット");
+    setShowResumeModal(false);
+    setProgressIndex(0);
+    persist(userId, { progressIndex: 0 });
+    startQuiz("all", 0);
+  };
+
+  // 解答
+  const handleAnswer = (choiceIndex) => {
+    if (showExp) return; // 二重解答防止
+    const q = quizList?.[currentIndex];
+    if (!q) return;
+    const correct = choiceIndex === q?.answer;
+    setSelected(choiceIndex);
+    setShowExp(true);
+
+    const newHistory = {
+      ...history,
+      [q.id]: {
+        ...(history?.[q.id] || {}),
+        result: correct ? "correct" : "wrong",
+        reviewed: history?.[q.id]?.reviewed || false,
+        lastAnsweredAt: new Date().toISOString(),
+      },
     };
-
-    const newHistory = [newHistoryItem, ...history].slice(0, 50); // 最新50件保持
     setHistory(newHistory);
-    localStorage.setItem('quizHistory', JSON.stringify(newHistory));
-    
-    setGameState('result');
-    console.log('Quiz finished. Score:', score);
+
+    const nextIndex = currentIndex + 1;
+    setProgressIndex(nextIndex);
+    console.log(
+      "[Answer] Q" + q.id,
+      correct ? "正解" : "不正解",
+      "／ progressIndex:",
+      nextIndex
+    );
+    // 解答のたびに progressIndex / progressMode をリアルタイム保存（途中再開用）
+    persist(userId, {
+      history: newHistory,
+      progressIndex: nextIndex,
+      progressMode: mode,
+    });
   };
 
-  // --- UI Components ---
+  // 要復習トグル（Firestoreへリアルタイム同期）
+  const toggleReview = () => {
+    const q = quizList?.[currentIndex];
+    if (!q) return;
+    const cur = history?.[q.id]?.reviewed || false;
+    const newHistory = {
+      ...history,
+      [q.id]: {
+        ...(history?.[q.id] || {}),
+        reviewed: !cur,
+      },
+    };
+    setHistory(newHistory);
+    console.log("[Review] Q" + q.id, "要復習:", !cur);
+    persist(userId, { history: newHistory });
+  };
 
-  // スタート画面
-  if (gameState === 'start') {
+  // 次の問題 / 完走
+  const handleNext = () => {
+    const isLast = currentIndex >= quizList.length - 1;
+    if (isLast) {
+      console.log("[Quiz] 全問完走。progressIndexを0にリセット");
+      setProgressIndex(0);
+      persist(userId, { progressIndex: 0 });
+      setScreen("dashboard");
+      return;
+    }
+    const next = currentIndex + 1;
+    setCurrentIndex(next);
+    setSelected(null);
+    setShowExp(false);
+  };
+
+  // ホームへ戻る（現在地を保存：ブラウザを閉じても続きから再開できる）
+  const goHome = () => {
+    console.log("[Nav] ホームへ戻る。progressIndexを保存:", currentIndex);
+    setProgressIndex(currentIndex);
+    persist(userId, { progressIndex: currentIndex, progressMode: mode });
+    setScreen("dashboard");
+  };
+
+  const logout = () => {
+    console.log("[Nav] ログアウト");
+    setIsAuthenticated(false);
+    setDataLoaded(false);
+    setUserId("");
+    setPassphrase("");
+    setHistory({});
+    setProgressIndex(0);
+    setProgressMode("all");
+    setScreen("dashboard");
+  };
+
+  // -----------------------------------------------------------------
+  // 集計
+  // -----------------------------------------------------------------
+  const answeredCount = QUESTIONS.filter((q) => history?.[q?.id]?.result).length;
+  const correctCount = QUESTIONS.filter(
+    (q) => history?.[q?.id]?.result === "correct"
+  ).length;
+  const wrongCount = QUESTIONS.filter(
+    (q) => history?.[q?.id]?.result === "wrong"
+  ).length;
+  const reviewCount = QUESTIONS.filter((q) => history?.[q?.id]?.reviewed).length;
+
+  const catStats = (cat) => {
+    const list = QUESTIONS.filter((q) => q?.category === cat);
+    const total = list.length;
+    const corr = list.filter(
+      (q) => history?.[q?.id]?.result === "correct"
+    ).length;
+    return total > 0 ? Math.round((corr / total) * 100) : 0;
+  };
+
+  const radarData = [
+    {
+      metric: "総合進捗率",
+      value: TOTAL > 0 ? Math.round((answeredCount / TOTAL) * 100) : 0,
+    },
+    {
+      metric: "全問正解率",
+      value: TOTAL > 0 ? Math.round((correctCount / TOTAL) * 100) : 0,
+    },
+    {
+      metric: "回答正確性",
+      value:
+        answeredCount > 0
+          ? Math.round((correctCount / answeredCount) * 100)
+          : 0,
+    },
+    { metric: CAT_LOC, value: catStats(CAT_LOC) },
+    { metric: CAT_DESIGN, value: catStats(CAT_DESIGN) },
+  ];
+
+  // ===================================================================
+  // レンダリング
+  // ===================================================================
+
+  // 1) 匿名認証の通信完了前：ローディング
+  if (!authReady) {
+    return <FullScreenLoader text="接続を初期化しています..." />;
+  }
+
+  // 2) 未ログイン：合言葉入力画面（ダッシュボードは絶対に描画しない）
+  if (!isAuthenticated) {
     return (
-      <div className="min-h-screen bg-gray-50 flex flex-col items-center justify-center p-4">
-        <div className="max-w-md w-full bg-white rounded-xl shadow-lg p-8">
-          <div className="text-center mb-8">
-            <h1 className="text-2xl font-bold text-gray-800 flex items-center justify-center gap-2">
-              <BookOpen className="text-blue-600" />
-              店舗立地と設計
-            </h1>
-            <p className="text-gray-500 mt-2">スマート問題集 3-7</p>
-          </div>
+      <LoginScreen
+        passphrase={passphrase}
+        setPassphrase={setPassphrase}
+        loginError={loginError}
+        onSubmit={handleLogin}
+      />
+    );
+  }
 
-          <div className="space-y-4">
-            <button 
-              onClick={() => startQuiz('all')}
-              className="w-full flex items-center justify-between p-4 bg-blue-50 border border-blue-200 rounded-lg hover:bg-blue-100 transition"
-            >
-              <div className="flex items-center gap-3">
-                <div className="bg-blue-500 text-white p-2 rounded-full"><Home size={20} /></div>
-                <div className="text-left">
-                  <div className="font-bold text-gray-800">すべての問題</div>
-                  <div className="text-xs text-gray-500">全18問を出題</div>
-                </div>
-              </div>
-              <ChevronRight className="text-gray-400" />
-            </button>
+  // 3) ログイン直後・初回データ取得前：ローディング（フライング描画・画面真っ白防止）
+  if (!dataLoaded) {
+    return <FullScreenLoader text="学習データを読み込んでいます..." />;
+  }
 
-            <button 
-              onClick={() => startQuiz('wrong')}
-              className="w-full flex items-center justify-between p-4 bg-red-50 border border-red-200 rounded-lg hover:bg-red-100 transition"
+  // 4) クイズ画面
+  if (screen === "quiz") {
+    const q = quizList?.[currentIndex];
+    if (!q) {
+      return (
+        <div className="min-h-screen bg-slate-950 p-6 text-slate-200">
+          <p>問題が見つかりませんでした。</p>
+          <button
+            onClick={goHome}
+            className="mt-4 rounded-lg bg-indigo-600 px-4 py-2"
+          >
+            ホームへ戻る
+          </button>
+        </div>
+      );
+    }
+    const isCorrect = selected === q.answer;
+    const reviewed = history?.[q.id]?.reviewed || false;
+    return (
+      <div className="min-h-screen bg-slate-950 font-sans text-slate-100">
+        <div className="mx-auto max-w-3xl px-4 py-6">
+          {/* ヘッダ */}
+          <div className="mb-4 flex items-center justify-between">
+            <button
+              onClick={goHome}
+              className="flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-sm text-slate-300 transition hover:bg-slate-800"
             >
-              <div className="flex items-center gap-3">
-                <div className="bg-red-500 text-white p-2 rounded-full"><X size={20} /></div>
-                <div className="text-left">
-                  <div className="font-bold text-gray-800">弱点克服</div>
-                  <div className="text-xs text-gray-500">過去に間違えた問題のみ</div>
-                </div>
-              </div>
-              <ChevronRight className="text-gray-400" />
+              <Home className="h-4 w-4" />
+              ホーム
             </button>
-
-            <button 
-              onClick={() => startQuiz('review')}
-              className="w-full flex items-center justify-between p-4 bg-yellow-50 border border-yellow-200 rounded-lg hover:bg-yellow-100 transition"
-            >
-              <div className="flex items-center gap-3">
-                <div className="bg-yellow-500 text-white p-2 rounded-full"><AlertCircle size={20} /></div>
-                <div className="text-left">
-                  <div className="font-bold text-gray-800">要復習</div>
-                  <div className="text-xs text-gray-500">チェックした問題のみ ({reviewItems.size}問)</div>
-                </div>
-              </div>
-              <ChevronRight className="text-gray-400" />
-            </button>
-            
-            <div className="pt-4 border-t mt-4">
-              <button 
-                onClick={() => setGameState('history')}
-                className="w-full text-center text-gray-500 text-sm hover:text-gray-800 flex items-center justify-center gap-1"
-              >
-                <RotateCcw size={16} /> 学習履歴を見る
-              </button>
+            <div className="text-sm text-slate-400">
+              {currentIndex + 1} / {quizList.length} 問
             </div>
           </div>
+
+          {/* 進捗バー */}
+          <div className="mb-5 h-1.5 w-full overflow-hidden rounded-full bg-slate-800">
+            <div
+              className="h-full rounded-full bg-gradient-to-r from-indigo-500 to-sky-400 transition-all duration-500"
+              style={{
+                width: `${((currentIndex + 1) / quizList.length) * 100}%`,
+              }}
+            />
+          </div>
+
+          {/* 問題カード */}
+          <div className="rounded-2xl border border-slate-800 bg-slate-900/70 p-5 shadow-xl shadow-black/30 backdrop-blur md:p-7">
+            {/* バッジ（出典） */}
+            <div className="mb-4 flex flex-wrap items-center gap-2">
+              <span className="rounded-full bg-gradient-to-r from-indigo-600 to-indigo-500 px-3 py-1 text-xs font-bold text-white">
+                出典：{q.src}
+              </span>
+              <span className="rounded-full border border-slate-700 bg-slate-800 px-3 py-1 text-xs text-slate-300">
+                {q.category}
+              </span>
+            </div>
+
+            <h2 className="mb-3 flex items-baseline gap-2 text-lg font-bold text-white">
+              <span className="text-sky-400">問題{q.no}</span>
+              <span className="text-base text-slate-200">{q.title}</span>
+            </h2>
+
+            <p className="whitespace-pre-wrap text-[15px] leading-relaxed text-slate-100">
+              {q.question}
+            </p>
+
+            {/* 問題図表（与条件のみ：解答情報は描画しない） */}
+            {q.problemFig && renderFig(q.problemFig)}
+
+            {q.questionAfter && (
+              <p className="mt-3 whitespace-pre-wrap text-[15px] leading-relaxed text-slate-100">
+                {q.questionAfter}
+              </p>
+            )}
+
+            {/* 選択肢 */}
+            <div className="mt-5 space-y-3">
+              {q.choices.map((c, i) => {
+                let cls =
+                  "border-slate-700 bg-slate-800/60 hover:border-indigo-500 hover:bg-slate-800 hover:scale-[1.01]";
+                let icon = null;
+                if (showExp) {
+                  if (i === q.answer) {
+                    cls = "border-emerald-500 bg-emerald-500/15";
+                    icon = <Check className="h-5 w-5 text-emerald-400" />;
+                  } else if (i === selected) {
+                    cls = "border-rose-500 bg-rose-500/15";
+                    icon = <X className="h-5 w-5 text-rose-400" />;
+                  } else {
+                    cls = "border-slate-800 bg-slate-900/40 opacity-70";
+                  }
+                }
+                return (
+                  <button
+                    key={i}
+                    disabled={showExp}
+                    onClick={() => handleAnswer(i)}
+                    className={`flex w-full items-center gap-3 rounded-xl border p-4 text-left transition-all duration-150 ${cls}`}
+                  >
+                    <span className="flex h-7 w-7 flex-none items-center justify-center rounded-full bg-slate-700 text-sm font-bold text-slate-100">
+                      {CHOICE_LABELS[i]}
+                    </span>
+                    <span className="flex-1 whitespace-pre-wrap text-[15px] leading-relaxed text-slate-100">
+                      {c}
+                    </span>
+                    {icon}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* 解説（解答した瞬間に即時展開） */}
+          {showExp && (
+            <div className="mt-5 rounded-2xl border border-slate-800 bg-slate-900/70 p-5 shadow-xl shadow-black/30 md:p-7">
+              <div
+                className={`mb-4 flex items-center gap-2 text-lg font-bold ${
+                  isCorrect ? "text-emerald-400" : "text-rose-400"
+                }`}
+              >
+                {isCorrect ? (
+                  <>
+                    <Check className="h-6 w-6" /> 正解！
+                  </>
+                ) : (
+                  <>
+                    <X className="h-6 w-6" /> 不正解
+                  </>
+                )}
+              </div>
+
+              <div className="mb-4 rounded-lg border border-indigo-700/50 bg-indigo-950/40 px-4 py-3 text-sm">
+                解答：
+                <span className="ml-1 text-base font-bold text-indigo-300">
+                  {CHOICE_LABELS[q.answer]}
+                </span>
+                <span className="ml-2 whitespace-pre-wrap text-slate-200">
+                  {q.choices[q.answer]}
+                </span>
+              </div>
+
+              {/* 解説本文（フルテキスト＋解説図表） */}
+              <ExplanationBlocks blocks={q.explanation} />
+
+              {/* 要復習チェック */}
+              <label className="mt-5 flex cursor-pointer items-center gap-3 rounded-xl border border-slate-700 bg-slate-800/60 p-4 transition hover:bg-slate-800">
+                <input
+                  type="checkbox"
+                  checked={reviewed}
+                  onChange={toggleReview}
+                  className="h-5 w-5 accent-amber-500"
+                />
+                <span className="flex items-center gap-2 text-sm font-medium text-amber-300">
+                  <HelpCircle className="h-4 w-4" />
+                  要復習リストに登録する
+                </span>
+              </label>
+
+              {/* 次へ */}
+              <button
+                onClick={handleNext}
+                className="mt-5 flex w-full items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-indigo-600 to-sky-500 px-4 py-3.5 font-bold text-white shadow-lg shadow-indigo-900/40 transition hover:scale-[1.01] hover:shadow-indigo-700/50"
+              >
+                {currentIndex >= quizList.length - 1 ? (
+                  <>
+                    結果を見る（ホームへ）
+                    <BarChart2 className="h-5 w-5" />
+                  </>
+                ) : (
+                  <>
+                    次の問題へ
+                    <ArrowRight className="h-5 w-5" />
+                  </>
+                )}
+              </button>
+            </div>
+          )}
         </div>
       </div>
     );
   }
 
-  // クイズ画面
-  if (gameState === 'quiz') {
-    const question = activeQuestions[currentQuestionIndex];
-    if (!question) return <div>Loading...</div>;
-
-    const isLastQuestion = currentQuestionIndex === activeQuestions.length - 1;
-
-    return (
-      <div className="min-h-screen bg-gray-50 p-4 pb-24">
-        <div className="max-w-2xl mx-auto">
-          {/* Header */}
-          <div className="flex items-center justify-between mb-4">
-            <button onClick={() => setGameState('start')} className="text-gray-500 hover:text-gray-800">
-              <Home size={20} />
-            </button>
-            <div className="text-sm font-bold text-gray-600">
-              Q.{currentQuestionIndex + 1} / {activeQuestions.length}
+  // 5) ダッシュボード
+  return (
+    <div className="min-h-screen bg-slate-950 font-sans text-slate-100">
+      {/* 途中再開モーダル */}
+      {showResumeModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm">
+          <div className="w-full max-w-md rounded-2xl border border-slate-700 bg-slate-900 p-6 shadow-2xl">
+            <div className="mb-3 flex items-center gap-2 text-lg font-bold text-sky-300">
+              <RefreshCw className="h-5 w-5" />
+              途中から再開しますか？
             </div>
-            <div className="w-8"></div>
-          </div>
-
-          {/* Question Card */}
-          <div className="bg-white rounded-xl shadow-sm border p-6 mb-4">
-            <div className="flex items-center gap-2 mb-2">
-              <span className="bg-gray-100 text-gray-600 px-2 py-1 rounded text-xs font-bold">
-                {question.category}
+            <p className="mb-5 text-sm leading-relaxed text-slate-200">
+              前回は【問題
+              {(pendingProgress?.progressIndex || 0) + 1}】まで進んでいます。
+              中断したモード（
+              <span className="font-semibold text-indigo-300">
+                {MODE_LABEL[pendingProgress?.progressMode || "all"]}
               </span>
-              <button 
-                onClick={() => toggleReviewItem(question.id)}
-                className={`ml-auto p-1 rounded-full ${reviewItems.has(question.id) ? 'text-yellow-500 bg-yellow-50' : 'text-gray-300 hover:text-gray-400'}`}
+              ）の続きから再開しますか？
+            </p>
+            <div className="flex flex-col gap-3">
+              <button
+                onClick={resumeQuiz}
+                className="flex items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-indigo-600 to-sky-500 px-4 py-3 font-bold text-white transition hover:scale-[1.01]"
               >
-                <AlertCircle size={20} fill={reviewItems.has(question.id) ? "currentColor" : "none"} />
+                続きから再開する
+                <ArrowRight className="h-5 w-5" />
+              </button>
+              <button
+                onClick={restartFromBeginning}
+                className="rounded-xl border border-slate-700 bg-slate-800 px-4 py-3 font-medium text-slate-200 transition hover:bg-slate-700"
+              >
+                最初から始める
               </button>
             </div>
-            
-            <h2 className="text-lg font-bold text-gray-800 whitespace-pre-wrap leading-relaxed">
-              {question.question}
-            </h2>
+          </div>
+        </div>
+      )}
 
-            {question.diagram && (
-              <div className="mt-4">{question.diagram}</div>
-            )}
+      <div className="mx-auto max-w-4xl px-4 py-6">
+        {/* ヘッダ */}
+        <div className="mb-6 flex items-start justify-between gap-3">
+          <div>
+            <div className="mb-1 inline-flex items-center gap-2 rounded-full bg-gradient-to-r from-indigo-600 to-sky-500 px-3 py-1 text-xs font-bold text-white">
+              <BookOpen className="h-3.5 w-3.5" />
+              スマート問題集 {EXAM_NO}
+            </div>
+            <h1 className="text-xl font-bold text-white md:text-2xl">{TITLE}</h1>
+          </div>
+          <button
+            onClick={logout}
+            className="flex flex-none items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-xs text-slate-300 transition hover:bg-slate-800"
+          >
+            <User className="h-4 w-4" />
+            {userId}
+          </button>
+        </div>
+
+        {/* サマリ + レーダー */}
+        <div className="mb-6 grid grid-cols-1 gap-4 md:grid-cols-2">
+          <div className="rounded-2xl border border-slate-800 bg-slate-900/70 p-5">
+            <h3 className="mb-4 flex items-center gap-2 font-bold text-slate-100">
+              <BarChart2 className="h-5 w-5 text-sky-400" />
+              学習サマリ
+            </h3>
+            <div className="grid grid-cols-2 gap-3">
+              <Stat label="収録問題数" value={`${TOTAL}問`} color="text-slate-100" />
+              <Stat
+                label="解答済み"
+                value={`${answeredCount}問`}
+                color="text-sky-400"
+              />
+              <Stat
+                label="正解数"
+                value={`${correctCount}問`}
+                color="text-emerald-400"
+              />
+              <Stat
+                label="不正解数"
+                value={`${wrongCount}問`}
+                color="text-rose-400"
+              />
+            </div>
+            <div className="mt-3 rounded-lg border border-amber-700/40 bg-amber-950/30 px-3 py-2 text-sm text-amber-300">
+              要復習：{reviewCount}問
+            </div>
           </div>
 
-          {/* Options */}
-          <div className="space-y-3 mb-6">
-            {question.options.map((opt) => {
-              let btnClass = "w-full p-4 rounded-lg border text-left transition relative ";
-              if (showExplanation) {
-                if (opt.id === question.correctAnswer) {
-                  btnClass += "bg-green-100 border-green-500 text-green-900 font-bold";
-                } else if (opt.id === selectedAnswer) {
-                  btnClass += "bg-red-100 border-red-500 text-red-900";
-                } else {
-                  btnClass += "bg-gray-50 border-gray-200 text-gray-400";
-                }
-              } else {
-                if (selectedAnswer === opt.id) {
-                  btnClass += "bg-blue-50 border-blue-500 text-blue-900 shadow-sm ring-1 ring-blue-500";
-                } else {
-                  btnClass += "bg-white border-gray-200 hover:bg-gray-50 text-gray-700";
-                }
-              }
+          <div className="rounded-2xl border border-slate-800 bg-slate-900/70 p-5">
+            <h3 className="mb-2 flex items-center gap-2 font-bold text-slate-100">
+              <BarChart2 className="h-5 w-5 text-indigo-400" />
+              学習レーダー
+            </h3>
+            <div className="h-56 w-full">
+              <ResponsiveContainer width="100%" height="100%">
+                <RadarChart data={radarData} outerRadius="72%">
+                  <PolarGrid stroke="#334155" />
+                  <PolarAngleAxis
+                    dataKey="metric"
+                    tick={{ fill: "#cbd5e1", fontSize: 11 }}
+                  />
+                  <PolarRadiusAxis
+                    domain={[0, 100]}
+                    tick={{ fill: "#64748b", fontSize: 9 }}
+                    axisLine={false}
+                  />
+                  <Radar
+                    dataKey="value"
+                    stroke="#818cf8"
+                    fill="#6366f1"
+                    fillOpacity={0.5}
+                  />
+                </RadarChart>
+              </ResponsiveContainer>
+            </div>
+          </div>
+        </div>
 
+        {/* モード選択 */}
+        <div className="mb-6">
+          <h3 className="mb-3 font-bold text-slate-100">出題モードを選択</h3>
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+            <ModeButton
+              title="すべての問題"
+              desc={`全${TOTAL}問に挑戦`}
+              onClick={() => startQuiz("all", 0)}
+              primary
+            />
+            <ModeButton
+              title="前回不正解のみ"
+              desc={`${wrongCount}問`}
+              disabled={wrongCount === 0}
+              onClick={() => startQuiz("wrong", 0)}
+            />
+            <ModeButton
+              title="要復習のみ"
+              desc={`${reviewCount}問`}
+              disabled={reviewCount === 0}
+              onClick={() => startQuiz("review", 0)}
+            />
+          </div>
+        </div>
+
+        {/* 履歴一覧 */}
+        <div className="rounded-2xl border border-slate-800 bg-slate-900/70 p-5">
+          <h3 className="mb-4 font-bold text-slate-100">問題別の学習状況</h3>
+          <div className="space-y-2">
+            {QUESTIONS.map((q) => {
+              const h = history?.[q.id] || {};
+              const result = h?.result;
+              const reviewed = h?.reviewed;
+              const date = h?.lastAnsweredAt
+                ? new Date(h.lastAnsweredAt).toLocaleString("ja-JP", {
+                    month: "numeric",
+                    day: "numeric",
+                    hour: "2-digit",
+                    minute: "2-digit",
+                  })
+                : "—";
               return (
-                <button 
-                  key={opt.id}
-                  onClick={() => handleAnswer(opt.id)}
-                  disabled={showExplanation}
-                  className={btnClass}
+                <div
+                  key={q.id}
+                  className="flex items-center gap-3 rounded-xl border border-slate-800 bg-slate-950/40 px-3 py-2.5"
                 >
-                  <span className="font-bold mr-3">{opt.id}.</span>
-                  {opt.text}
-                  {showExplanation && opt.id === question.correctAnswer && (
-                    <Check className="absolute right-4 top-4 text-green-600" size={20} />
+                  <span className="flex h-8 w-8 flex-none items-center justify-center rounded-lg bg-slate-800 text-sm font-bold text-slate-200">
+                    {q.no}
+                  </span>
+                  <div className="min-w-0 flex-1">
+                    <div className="truncate text-sm font-medium text-slate-100">
+                      {q.title}
+                    </div>
+                    <div className="truncate text-xs text-slate-500">
+                      {q.src}・{q.category}
+                    </div>
+                  </div>
+                  {reviewed && (
+                    <span className="flex-none rounded-md bg-amber-500/20 px-2 py-0.5 text-xs font-medium text-amber-300">
+                      要復習
+                    </span>
                   )}
-                  {showExplanation && opt.id === selectedAnswer && opt.id !== question.correctAnswer && (
-                    <X className="absolute right-4 top-4 text-red-600" size={20} />
-                  )}
-                </button>
+                  <span className="hidden flex-none text-xs text-slate-500 sm:block">
+                    {date}
+                  </span>
+                  <span className="flex-none">
+                    {result === "correct" ? (
+                      <span className="flex items-center gap-1 rounded-md bg-emerald-500/15 px-2 py-1 text-xs font-bold text-emerald-400">
+                        <Check className="h-3.5 w-3.5" />
+                        正解
+                      </span>
+                    ) : result === "wrong" ? (
+                      <span className="flex items-center gap-1 rounded-md bg-rose-500/15 px-2 py-1 text-xs font-bold text-rose-400">
+                        <X className="h-3.5 w-3.5" />
+                        不正解
+                      </span>
+                    ) : (
+                      <span className="rounded-md bg-slate-800 px-2 py-1 text-xs font-medium text-slate-400">
+                        未着手
+                      </span>
+                    )}
+                  </span>
+                </div>
               );
             })}
           </div>
+        </div>
 
-          {/* Explanation Area */}
-          {showExplanation && (
-            <div className="bg-white rounded-xl shadow-sm border p-6 mb-20 animate-fade-in-up">
-              <div className="flex items-center gap-2 mb-4">
-                <Lightbulb className="text-yellow-500" />
-                <h3 className="font-bold text-gray-800">解説</h3>
-              </div>
-              <div className="text-sm text-gray-700 leading-relaxed">
-                {question.explanation}
-              </div>
-            </div>
-          )}
-
-          {/* Footer Action */}
-          <div className="fixed bottom-0 left-0 right-0 bg-white border-t p-4 z-10">
-            <div className="max-w-2xl mx-auto">
-              {!showExplanation ? (
-                <button 
-                  onClick={checkAnswer}
-                  disabled={!selectedAnswer}
-                  className="w-full bg-blue-600 text-white font-bold py-3 rounded-lg disabled:opacity-50 disabled:cursor-not-allowed hover:bg-blue-700 transition"
-                >
-                  回答する
-                </button>
-              ) : (
-                <button 
-                  onClick={nextQuestion}
-                  className="w-full bg-gray-800 text-white font-bold py-3 rounded-lg hover:bg-gray-900 transition flex items-center justify-center gap-2"
-                >
-                  {isLastQuestion ? '結果を見る' : '次の問題へ'} <ArrowRight size={18} />
-                </button>
-              )}
-            </div>
-          </div>
+        <div className="mt-8 text-center text-xs text-slate-600">
+          APP_ID: {APP_ID}
         </div>
       </div>
-    );
-  }
-
-  // 結果画面
-  if (gameState === 'result') {
-    const correctCount = userAnswers.filter(a => a.isCorrect).length;
-    const totalCount = userAnswers.length;
-    const percentage = Math.round((correctCount / totalCount) * 100);
-
-    const chartData = [
-      { name: '正解', value: correctCount, fill: '#4ade80' },
-      { name: '不正解', value: totalCount - correctCount, fill: '#f87171' },
-    ];
-
-    return (
-      <div className="min-h-screen bg-gray-50 flex flex-col items-center justify-center p-4">
-        <div className="max-w-md w-full bg-white rounded-xl shadow-lg p-8 text-center">
-          <Trophy className={`w-16 h-16 mx-auto mb-4 ${percentage >= 80 ? 'text-yellow-500' : 'text-gray-400'}`} />
-          
-          <h2 className="text-2xl font-bold text-gray-800 mb-2">結果発表</h2>
-          <div className="text-4xl font-bold text-blue-600 mb-6">
-            {correctCount} <span className="text-xl text-gray-500">/ {totalCount}</span>
-          </div>
-
-          <div className="h-48 w-full mb-6">
-            <ResponsiveContainer width="100%" height="100%">
-              <PieChart>
-                <Pie
-                  data={chartData}
-                  cx="50%"
-                  cy="50%"
-                  innerRadius={60}
-                  outerRadius={80}
-                  paddingAngle={5}
-                  dataKey="value"
-                >
-                  {chartData.map((entry, index) => (
-                    <Cell key={`cell-${index}`} fill={entry.fill} />
-                  ))}
-                </Pie>
-                <Tooltip />
-              </PieChart>
-            </ResponsiveContainer>
-          </div>
-
-          <p className="text-gray-600 mb-8">
-            {percentage >= 80 ? "素晴らしい成績です！" : "復習リストを活用して弱点を克服しましょう。"}
-          </p>
-
-          <div className="space-y-3">
-            <button 
-              onClick={() => startQuiz('wrong')}
-              className="w-full py-3 bg-red-50 text-red-700 font-bold rounded-lg border border-red-200 hover:bg-red-100 transition"
-            >
-              間違えた問題を解き直す
-            </button>
-            <button 
-              onClick={() => setGameState('start')}
-              className="w-full py-3 bg-gray-800 text-white font-bold rounded-lg hover:bg-gray-900 transition"
-            >
-              ホームに戻る
-            </button>
-          </div>
-        </div>
-      </div>
-    );
-  }
-
-  // 履歴画面
-  if (gameState === 'history') {
-    return (
-      <div className="min-h-screen bg-gray-50 p-4">
-        <div className="max-w-2xl mx-auto">
-          <div className="flex items-center mb-6">
-            <button onClick={() => setGameState('start')} className="p-2 bg-white rounded-full shadow-sm mr-4">
-              <Home size={20} />
-            </button>
-            <h2 className="text-xl font-bold text-gray-800">学習履歴</h2>
-          </div>
-
-          <div className="space-y-4">
-            {history.length === 0 ? (
-              <div className="text-center text-gray-500 py-10">履歴がまだありません</div>
-            ) : (
-              history.map((item, idx) => (
-                <div key={idx} className="bg-white p-4 rounded-lg shadow-sm border flex justify-between items-center">
-                  <div>
-                    <div className="text-xs text-gray-400 mb-1">
-                      {new Date(item.date).toLocaleString()}
-                    </div>
-                    <div className="font-bold text-gray-700">
-                      {item.mode === 'all' ? '全問' : item.mode === 'wrong' ? '弱点克服' : '要復習'}
-                    </div>
-                  </div>
-                  <div className="text-right">
-                    <div className="text-xl font-bold text-blue-600">
-                      {item.score}/{item.total}
-                    </div>
-                    <div className="text-xs text-gray-400">正解率 {Math.round((item.score/item.total)*100)}%</div>
-                  </div>
-                </div>
-              ))
-            )}
-          </div>
-        </div>
-      </div>
-    );
-  }
-
-  return null;
+    </div>
+  );
 }
+
+// ===================================================================
+// 補助コンポーネント
+// ===================================================================
+const FullScreenLoader = ({ text }) => (
+  <div className="flex min-h-screen flex-col items-center justify-center bg-slate-950 text-slate-200">
+    <RefreshCw className="mb-4 h-10 w-10 animate-spin text-indigo-400" />
+    <p className="text-sm text-slate-400">{text}</p>
+  </div>
+);
+
+const LoginScreen = ({ passphrase, setPassphrase, loginError, onSubmit }) => (
+  <div className="flex min-h-screen items-center justify-center bg-slate-950 px-4 font-sans">
+    <div className="w-full max-w-md">
+      <div className="mb-6 text-center">
+        <div className="mb-3 inline-flex items-center gap-2 rounded-full bg-gradient-to-r from-indigo-600 to-sky-500 px-4 py-1.5 text-sm font-bold text-white">
+          <BookOpen className="h-4 w-4" />
+          スマート問題集 {EXAM_NO}
+        </div>
+        <h1 className="text-xl font-bold text-white">店舗立地と店舗設計</h1>
+        <p className="mt-2 text-sm text-slate-400">
+          合言葉でログインすると、学習履歴が複数端末で同期されます。
+        </p>
+      </div>
+
+      <form
+        onSubmit={onSubmit}
+        className="rounded-2xl border border-slate-800 bg-slate-900/70 p-6 shadow-xl shadow-black/30 backdrop-blur"
+      >
+        <label className="mb-2 block text-sm font-medium text-slate-300">
+          合言葉（ユーザーID）
+        </label>
+        <div className="relative">
+          <User className="absolute left-3 top-1/2 h-5 w-5 -translate-y-1/2 text-slate-500" />
+          <input
+            type="text"
+            value={passphrase}
+            onChange={(e) => setPassphrase(e.target.value)}
+            placeholder="例：sanpei-2026"
+            className="w-full rounded-xl border border-slate-700 bg-slate-950 py-3 pl-11 pr-4 text-slate-100 placeholder-slate-600 outline-none transition focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/30"
+          />
+        </div>
+        {loginError && (
+          <p className="mt-2 text-sm text-rose-400">{loginError}</p>
+        )}
+        <button
+          type="submit"
+          className="mt-5 flex w-full items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-indigo-600 to-sky-500 px-4 py-3.5 font-bold text-white shadow-lg shadow-indigo-900/40 transition hover:scale-[1.01]"
+        >
+          学習をはじめる
+          <ChevronRight className="h-5 w-5" />
+        </button>
+        <p className="mt-4 text-center text-xs text-slate-500">
+          同じ合言葉をスマホ・PCで入力すれば、進捗が完全同期されます。
+        </p>
+      </form>
+    </div>
+  </div>
+);
+
+const Stat = ({ label, value, color }) => (
+  <div className="rounded-xl border border-slate-800 bg-slate-950/40 px-3 py-3">
+    <div className="text-xs text-slate-500">{label}</div>
+    <div className={`mt-0.5 text-xl font-bold ${color}`}>{value}</div>
+  </div>
+);
+
+const ModeButton = ({ title, desc, onClick, disabled, primary }) => (
+  <button
+    onClick={onClick}
+    disabled={disabled}
+    className={`group rounded-2xl border p-4 text-left transition-all duration-150 ${
+      disabled
+        ? "cursor-not-allowed border-slate-800 bg-slate-900/40 opacity-50"
+        : primary
+        ? "border-indigo-500/60 bg-gradient-to-br from-indigo-600/30 to-sky-500/20 hover:scale-[1.02] hover:border-indigo-400"
+        : "border-slate-700 bg-slate-900/70 hover:scale-[1.02] hover:border-sky-500"
+    }`}
+  >
+    <div className="flex items-center justify-between">
+      <span className="font-bold text-slate-100">{title}</span>
+      {!disabled && (
+        <ChevronRight className="h-5 w-5 text-slate-500 transition group-hover:translate-x-0.5 group-hover:text-sky-400" />
+      )}
+    </div>
+    <div className="mt-1 text-sm text-slate-400">{desc}</div>
+  </button>
+);
